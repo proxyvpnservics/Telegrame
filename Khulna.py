@@ -325,38 +325,27 @@ def format_account_box(lang_code, balance, purchased_total, name, username, user
     ord_str = str(purchased_total)
 
     if lang_code == "zh":
-        rows = [
-            ("余额", bal_str),
-            ("订单数", ord_str),
-            ("姓名", name_str),
-            ("用户名", user_str),
-            ("聊天编号", uid_str),
-        ]
-        f_hdr, v_hdr = "字段", "数值"
-        title = "👤 用户中心"
+        return (
+            "👤 *用户中心*\n"
+            "━━━━━━━━━━━━━━━\n"
+            f"💰 *余额*：`{bal_str}`\n"
+            f"🧾 *订单数*：`{ord_str}`\n"
+            f"👤 *姓名*：`{name_str}`\n"
+            f"🆔 *用户名*：`{user_str}`\n"
+            f"📱 *聊天编号*：`{uid_str}`\n"
+            "━━━━━━━━━━━━━━━"
+        )
     else:
-        rows = [
-            ("Balance", bal_str),
-            ("Orders", ord_str),
-            ("Name", name_str),
-            ("Username", user_str),
-            ("Chat ID", uid_str),
-        ]
-        f_hdr, v_hdr = "Field", "Value"
-        title = "👤 User Center"
-
-    f_width = max(len(f_hdr), *(len(r[0]) for r in rows))
-    v_width = max(len(v_hdr), *(len(r[1]) for r in rows))
-
-    top = f"┌─{'─' * f_width}─┬─{'─' * v_width}─┐"
-    mid = f"├─{'─' * f_width}─┼─{'─' * v_width}─┤"
-    bot_line = f"└─{'─' * f_width}─┴─{'─' * v_width}─┘"
-
-    header = f"│ {f_hdr:<{f_width}} │ {v_hdr:<{v_width}} │"
-    body_lines = [f"│ {k:<{f_width}} │ {v:<{v_width}} │" for k, v in rows]
-
-    box_text = "\n".join([top, header, mid, *body_lines, bot_line])
-    return f"{title}\n```\n{box_text}\n```"
+        return (
+            "👤 *User Center*\n"
+            "━━━━━━━━━━━━━━━\n"
+            f"💰 *Balance* : `{bal_str}`\n"
+            f"🧾 *Orders*  : `{ord_str}`\n"
+            f"👤 *Name*    : `{name_str}`\n"
+            f"🆔 *Username*: `{user_str}`\n"
+            f"📱 *Chat ID* : `{uid_str}`\n"
+            "━━━━━━━━━━━━━━━"
+        )
 
 # ----------------- FIREBASE HELPER FUNCTIONS -----------------
 def fb_get(path):
