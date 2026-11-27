@@ -365,7 +365,7 @@ def is_admin(user_id):
 
 LANG = {
     "en": {
-        "welcome": "📍 Main Menu\n👋 Hello {user_name}!\n\nWelcome to Telegram Bot!\n\nMain Features:\n• User Center - Manage your account\n• Buy Now - Browse and buy products (Telegram, Google Voice, Gmail, VPN)\n• Recharge - Multiple payment methods\n• Support: {support_user} - 24/7 online service\n• Language - Language settings\n\nTips:\nClick the buttons below to access features!",
+        "welcome": "📍 Main Menu\n👋 Hello {user_name}!\n\nWelcome to Telegram Bot!\n\nMain Features:\n• User Center - Manage your account\n• Buy Now - Browse and buy products (Telegram, Google Voice, Gmail, VPN)\n• Recharge - Multiple payment methods\n• Support: {support_user} - 24/7 online service\n• Language - Language settings\n• Search - Search products by country name or phone code\n\nTips:\nClick the buttons below to access features!",
         "products": "📁 Select a category / product folder:",
         "account": (
             "╭───────────────┬──────────────────────╮\n"
@@ -387,7 +387,11 @@ LANG = {
         "menu_deposit": "💰 Recharge",
         "menu_support": "💬 Support",
         "menu_lang": "🌐 Language",
+        "menu_search": "🔍 Search",
         "menu_admin": "🛠️ Admin Panel",
+        "search_prompt": "🔍 Search Products\n\nEnter country name, product name, or phone code (e.g., `+1`, `+880`, `USA`, `Gmail`):",
+        "search_results_title": "🔍 Search Results for '{query}':",
+        "search_no_results": "❌ No products found matching '{query}'.\n\nTry searching with another name or phone code (e.g., `+1`, `Bangladesh`, `VPN`).",
         "select_qty": "🔢 Select Quantity:\n\nChoose how many items you want to buy:",
         "select_country": "🌍 Select item & specifications:",
         "back": "< Back",
@@ -410,7 +414,7 @@ LANG = {
         "txid_used": "❌ This Order ID / TxID has already been used! Each ID can only be used once for a deposit."
     },
     "zh": {
-        "welcome": "📍 主菜单\n👋 你好 {user_name}！\n\n欢迎使用电报机器人！\n\n主要功能：\n• 用户中心 - 管理您的账户\n• 立即购买 - 浏览并购买产品（电报、谷歌Voice、Gmail、VPN）\n• 账户充值 - 多种支付方式\n• 客服支持：{support_user} - 7/24在线服务\n• 语言设置 - 切换语言选项\n\n提示：\n点击下方按钮访问各项功能！",
+        "welcome": "📍 主菜单\n👋 你好 {user_name}！\n\n欢迎使用电报机器人！\n\n主要功能：\n• 用户中心 - 管理您的账户\n• 立即购买 - 浏览并购买产品（电报、谷歌Voice、Gmail、VPN）\n• 账户充值 - 多种支付方式\n• 客服支持：{support_user} - 7/24在线服务\n• 语言设置 - 切换语言选项\n• 搜索产品 - 按国家名称或区号搜索产品\n\n提示：\n点击下方按钮访问各项功能！",
         "products": "📁 选择分类 / 产品文件夹：",
         "account": (
             "╭───────────────┬──────────────────────╮\n"
@@ -432,7 +436,11 @@ LANG = {
         "menu_deposit": "💰 账户充值",
         "menu_support": "💬 客服支持",
         "menu_lang": "🌐 语言设置",
+        "menu_search": "🔍 搜索",
         "menu_admin": "🛠️ Admin Panel",
+        "search_prompt": "🔍 搜索产品\n\n请输入国家名称、产品名称或电话区号（例如：`+1`, `+880`, `美国`, `Gmail`）：",
+        "search_results_title": "🔍 '{query}' 的搜索结果：",
+        "search_no_results": "❌ 未找到与 '{query}' 匹配的产品。\n\n请尝试使用其他名称或区号搜索（例如：`+1`, `孟加拉国`, `VPN`）。",
         "select_qty": "🔢 选择数量：\n\n请选择您要购买的数量：",
         "select_country": "🌍 选择产品与规格：",
         "back": "< 返回",
@@ -468,11 +476,76 @@ def get_main_menu_keyboard(user_id):
         types.KeyboardButton(t["menu_account"]),
         types.KeyboardButton(t["menu_deposit"]),
         types.KeyboardButton(t["menu_support"]),
-        types.KeyboardButton(t["menu_lang"])
+        types.KeyboardButton(t["menu_lang"]),
+        types.KeyboardButton(t["menu_search"])
     )
     if is_admin(user_id):
         markup.add(types.KeyboardButton("🛠️ Admin Panel"))
     return markup
+
+def perform_product_search(chat_id, user_id, query_text):
+    lang_code = get_lang(user_id)
+    t = LANG[lang_code]
+    q = query_text.strip().lower()
+    if not q:
+        return
+
+    q_clean = q.lstrip("+")
+    matches = []
+
+    for cat_key, cat_data in product_inventory.items():
+        if not isinstance(cat_data, dict):
+            continue
+        items = cat_data.get("items", {})
+        for item_key, item_val in items.items():
+            if not isinstance(item_val, dict):
+                continue
+            names_dict = item_val.get("names") or {}
+            en_name = str(names_dict.get("en") or item_key).lower()
+            zh_name = str(names_dict.get("zh") or "").lower()
+            disp_name = get_item_display_name(item_val, item_key, lang_code)
+            code = str(item_val.get("code") or "").strip()
+            code_clean = code.lower().lstrip("+")
+
+            is_match = (
+                q in item_key.lower()
+                or q in en_name
+                or q in zh_name
+                or q in disp_name.lower()
+                or (code and (q in code.lower() or (q_clean and q_clean in code_clean)))
+            )
+
+            if is_match:
+                price = item_val.get("price", 0.0)
+                zip_stock = sum(len(zf.get("extracted_files", [])) for zf in item_val.get("zip_files", []))
+                total_stock = len(item_val.get("accounts", [])) + zip_stock
+
+                label = f"{disp_name} ({code})" if code else disp_name
+                if lang_code == "en":
+                    btn_text = f"📦 {label} - Price: ${price:.2f} | Stock: {total_stock}"
+                else:
+                    btn_text = f"📦 {label} - 价格: ${price:.2f} | 库存: {total_stock}"
+
+                matches.append((btn_text, f"buy_item_{cat_key}_{item_key}"))
+
+    markup = types.InlineKeyboardMarkup(row_width=1)
+    if matches:
+        for btn_text, cb_data in matches[:25]:
+            markup.add(types.InlineKeyboardButton(btn_text, callback_data=cb_data))
+        markup.add(types.InlineKeyboardButton(t["main_menu"], callback_data="go_main_menu"))
+        bot.send_message(
+            chat_id,
+            t["search_results_title"].format(query=query_text.strip()),
+            reply_markup=markup
+        )
+    else:
+        markup.add(types.InlineKeyboardButton(t["main_menu"], callback_data="go_main_menu"))
+        bot.send_message(
+            chat_id,
+            t["search_no_results"].format(query=query_text.strip()),
+            parse_mode="Markdown",
+            reply_markup=markup
+        )
 
 def get_select_amount_keyboard(user_id):
     t = LANG[get_lang(user_id)]
@@ -761,9 +834,10 @@ def handle_all_messages(message):
     is_deposit = text in [LANG["en"]["menu_deposit"], LANG["zh"]["menu_deposit"]]
     is_support = text in [LANG["en"]["menu_support"], LANG["zh"]["menu_support"]]
     is_lang = text in [LANG["en"]["menu_lang"], LANG["zh"]["menu_lang"]]
+    is_search = text in [LANG["en"]["menu_search"], LANG["zh"]["menu_search"]]
     is_admin_menu = text in ["🛠️ Admin Panel", LANG["en"]["menu_admin"], LANG["zh"]["menu_admin"]]
 
-    if any([is_products, is_account, is_deposit, is_support, is_lang, is_admin_menu]):
+    if any([is_products, is_account, is_deposit, is_support, is_lang, is_search, is_admin_menu]):
         user_states.pop(user_id, None)
 
         if is_lang:
@@ -778,6 +852,10 @@ def handle_all_messages(message):
             new_lang_code = get_lang(user_id)
             success_msg = f"🌐 Language successfully switched to: {new_lang_name}" if new_lang_code == "en" else f"🌐 语言已成功切换为：{new_lang_name}"
             bot.send_message(message.chat.id, success_msg, reply_markup=get_main_menu_keyboard(user_id))
+            return
+        elif is_search:
+            user_states[user_id] = "waiting_for_search_query"
+            bot.send_message(message.chat.id, t["search_prompt"], parse_mode="Markdown")
             return
         elif is_admin_menu:
             if not is_admin(user_id):
@@ -1182,6 +1260,12 @@ def handle_all_messages(message):
         return
 
     # 3. User Input States
+    if state == "waiting_for_search_query":
+        if text.strip():
+            user_states.pop(user_id, None)
+            perform_product_search(message.chat.id, user_id, text.strip())
+        return
+
     if state.startswith("waiting_for_txid_"):
         order_id = state.replace("waiting_for_txid_", "")
         txid_input = text.strip() if text else f"Photo_Proof_{message.message_id}"
@@ -1261,6 +1345,11 @@ def handle_all_messages(message):
             bot.send_message(message.chat.id, payment_text, reply_markup=get_payment_methods_keyboard(user_id))
         except ValueError:
             bot.send_message(message.chat.id, "❌ Invalid amount. Please enter a valid number (e.g., 5 or 10):" if lang_code == "en" else "❌ 金额无效。请输入有效数字（例如：5 或 10）：")
+        return
+
+    # 4. Direct Search Fallback (If user types +1, USA, etc. directly when idle)
+    if not state and text.strip():
+        perform_product_search(message.chat.id, user_id, text.strip())
         return
 
 def process_product_purchase(chat_id, user_id, item_key, qty):
