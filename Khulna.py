@@ -317,6 +317,47 @@ def get_duration_display(item_val, lang_code="en"):
         dur = str(item_val.get("duration") or "").strip()
         return f" ({dur})" if dur else ""
 
+def format_account_box(lang_code, balance, purchased_total, name, username, user_id):
+    name_str = str(name or ("无" if lang_code == "zh" else "N/A"))
+    user_str = str(username or ("无" if lang_code == "zh" else "N/A"))
+    uid_str = str(user_id)
+    bal_str = f"${float(balance):.2f}"
+    ord_str = str(purchased_total)
+
+    if lang_code == "zh":
+        rows = [
+            ("余额", bal_str),
+            ("订单数", ord_str),
+            ("姓名", name_str),
+            ("用户名", user_str),
+            ("聊天编号", uid_str),
+        ]
+        f_hdr, v_hdr = "字段", "数值"
+        title = "👤 用户中心"
+    else:
+        rows = [
+            ("Balance", bal_str),
+            ("Orders", ord_str),
+            ("Name", name_str),
+            ("Username", user_str),
+            ("Chat ID", uid_str),
+        ]
+        f_hdr, v_hdr = "Field", "Value"
+        title = "👤 User Center"
+
+    f_width = max(len(f_hdr), *(len(r[0]) for r in rows))
+    v_width = max(len(v_hdr), *(len(r[1]) for r in rows))
+
+    top = f"┌─{'─' * f_width}─┬─{'─' * v_width}─┐"
+    mid = f"├─{'─' * f_width}─┼─{'─' * v_width}─┤"
+    bot_line = f"└─{'─' * f_width}─┴─{'─' * v_width}─┘"
+
+    header = f"│ {f_hdr:<{f_width}} │ {v_hdr:<{v_width}} │"
+    body_lines = [f"│ {k:<{f_width}} │ {v:<{v_width}} │" for k, v in rows]
+
+    box_text = "\n".join([top, header, mid, *body_lines, bot_line])
+    return f"{title}\n```\n{box_text}\n```"
+
 # ----------------- FIREBASE HELPER FUNCTIONS -----------------
 def fb_get(path):
     try:
@@ -516,17 +557,6 @@ LANG = {
     "en": {
         "welcome": "📍 Main Menu\n👋 Hello {user_name}!\n\nWelcome to Telegram Bot!\n\nMain Features:\n• User Center - Manage your account\n• Buy Now - Browse and buy products (Telegram, Google Voice, Gmail, VPN)\n• Recharge - Multiple payment methods\n• Support: {support_user} - 24/7 online service\n• Language - Language settings\n• Search - Search products by country name or phone code\n\nTips:\nClick the buttons below to access features!",
         "products": "📁 Select a category / product folder:",
-        "account": (
-            "╭───────────────┬──────────────────────╮\n"
-            "│     Field     │         Value        │\n"
-            "├───────────────┼──────────────────────┤\n"
-            "│ 💰 Balance    │ ${balance:.2f}                │\n"
-            "│ 🧾 Orders     │ {purchased_total}                    │\n"
-            "│ 👤 Name       │ {name}         │\n"
-            "│ 🆔 Username   │ {username}        │\n"
-            "│ 📱 Chat ID    │ {user_id}          │\n"
-            "╰───────────────┴──────────────────────╯"
-        ),
         "deposit": "Select amount (USDT):",
         "support": "📞 Support Center\n\nFor any help, issues or assistance, please contact our support admin:\n👉 {support_user}",
         "language": "🌐 Language Settings\n\nPlease click the button below to switch language:",
@@ -565,17 +595,6 @@ LANG = {
     "zh": {
         "welcome": "📍 主菜单\n👋 你好 {user_name}！\n\n欢迎使用智能服务机器人！\n\n主要功能：\n• 用户中心 - 管理您的账户\n• 立即购买 - 浏览并购买各类账号与服务\n• 账户充值 - 多种支付方式\n• 客服支持：{support_user} - 7×24小时在线服务\n• 语言设置 - 切换语言选项\n• 搜索产品 - 按国家名称或区号搜索产品\n\n提示：\n点击下方按钮访问各项功能！",
         "products": "📁 选择分类 / 产品文件夹：",
-        "account": (
-            "╭───────────────┬──────────────────────╮\n"
-            "│     字段      │         数值         │\n"
-            "├───────────────┼──────────────────────┤\n"
-            "│ 💰 余额       │ ${balance:.2f}                │\n"
-            "│ 🧾 订单数     │ {purchased_total}                    │\n"
-            "│ 👤 姓名       │ {name}         │\n"
-            "│ 🆔 用户名     │ {username}        │\n"
-            "│ 📱 聊天编号   │ {user_id}          │\n"
-            "╰───────────────┴──────────────────────╯"
-        ),
         "deposit": "请选择充值金额（泰达币）：",
         "support": "📞 支持中心\n\n如有任何帮助、问题或协助，请直接联系我们的支持管理员：\n👉 {support_user}",
         "language": "🌐 语言设置\n\n请点击下方按钮切换语言：",
@@ -1077,8 +1096,8 @@ def handle_all_messages(message):
             name = user.first_name or na_label
             balance_val = user_balances.get(user_id, 0.00)
             purchased_total = len(user_purchases.get(user_id, []))
-            account_text = t["account"].format(user_id=user.id, username=username, name=name, balance=balance_val, purchased_total=purchased_total)
-            bot.send_message(message.chat.id, account_text, reply_markup=get_account_keyboard(user_id))
+            account_text = format_account_box(lang_code, balance_val, purchased_total, name, username, user.id)
+            bot.send_message(message.chat.id, account_text, parse_mode="Markdown", reply_markup=get_account_keyboard(user_id))
             return
         elif is_support:
             support_msg = t["support"].format(support_user=support_admin_username)
@@ -2269,9 +2288,9 @@ def handle_inline_clicks(call):
         name = user.first_name or na_label
         balance_val = user_balances.get(user_id, 0.00)
         purchased_total = len(user_purchases.get(user_id, []))
-        account_text = t["account"].format(user_id=user.id, username=username, name=name, balance=balance_val, purchased_total=purchased_total)
+        account_text = format_account_box(lang_code, balance_val, purchased_total, name, username, user.id)
         try:
-            bot.edit_message_text(account_text, call.message.chat.id, call.message.message_id, reply_markup=get_account_keyboard(user_id))
+            bot.edit_message_text(account_text, call.message.chat.id, call.message.message_id, parse_mode="Markdown", reply_markup=get_account_keyboard(user_id))
         except Exception:
             pass
         return
