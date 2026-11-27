@@ -490,7 +490,8 @@ def perform_product_search(chat_id, user_id, query_text):
     if not q:
         return
 
-    q_clean = q.lstrip("+")
+    q_clean = q.lstrip("+").strip()
+    is_code_search = q.startswith("+") or q_clean.isdigit()
     matches = []
 
     for cat_key, cat_data in product_inventory.items():
@@ -504,23 +505,26 @@ def perform_product_search(chat_id, user_id, query_text):
             en_name = str(names_dict.get("en") or item_key).lower()
             zh_name = str(names_dict.get("zh") or "").lower()
             disp_name = get_item_display_name(item_val, item_key, lang_code)
-            code = str(item_val.get("code") or "").strip()
-            code_clean = code.lower().lstrip("+")
+            code = str(item_val.get("code") or "").strip().lower()
+            code_clean = code.lstrip("+").strip()
 
-            is_match = (
-                q in item_key.lower()
-                or q in en_name
-                or q in zh_name
-                or q in disp_name.lower()
-                or (code and (q in code.lower() or (q_clean and q_clean in code_clean)))
-            )
+            if is_code_search:
+                is_match = bool(code_clean and code_clean == q_clean)
+            else:
+                is_match = (
+                    q in item_key.lower()
+                    or q in en_name
+                    or q in zh_name
+                    or q in disp_name.lower()
+                )
 
             if is_match:
                 price = item_val.get("price", 0.0)
                 zip_stock = sum(len(zf.get("extracted_files", [])) for zf in item_val.get("zip_files", []))
                 total_stock = len(item_val.get("accounts", [])) + zip_stock
+                raw_code = str(item_val.get("code") or "").strip()
 
-                label = f"{disp_name} ({code})" if code else disp_name
+                label = f"{disp_name} ({raw_code})" if raw_code else disp_name
                 if lang_code == "en":
                     btn_text = f"📦 {label} - Price: ${price:.2f} | Stock: {total_stock}"
                 else:
