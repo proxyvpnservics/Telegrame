@@ -14,6 +14,7 @@ from flask import Flask, request
 TOKEN = os.environ.get("BOT_TOKEN")
 FIREBASE_URL = os.environ.get("FIREBASE_URL")
 RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "PrantO")
 
 if not TOKEN:
     raise ValueError("BOT_TOKEN environment variable is missing!")
@@ -48,6 +49,7 @@ used_txids = set()
 user_languages = {}
 all_users = set()
 temp_admin_data = {}
+admin_authenticated = {}
 
 # ----------------- FLASK WEB SERVER & WEBHOOK ROUTE -----------------
 app = Flask(__name__)
@@ -501,6 +503,14 @@ setup_bot_startup()
 
 def is_admin(user_id):
     return int(user_id) in ADMIN_IDS
+
+def has_admin_access(user_id):
+    return is_admin(user_id) and bool(admin_authenticated.get(int(user_id), False))
+
+def prompt_admin_password(chat_id, user_id):
+    admin_authenticated[int(user_id)] = False
+    user_states[user_id] = "waiting_for_admin_password"
+    bot.send_message(chat_id, "🔐 Admin Panel Locked\n\nPlease enter the Admin Password to continue:")
 
 LANG = {
     "en": {
@@ -962,6 +972,7 @@ def get_user_detail_text(target_uid, user_id=6954924404):
 def send_welcome(message):
     user_id = message.from_user.id
     user_states.pop(user_id, None)
+    admin_authenticated[int(user_id)] = False
     ensure_user_registered(user_id)
     lang_code = get_lang(user_id)
     default_user_label = "用户" if lang_code == "zh" else "User"
@@ -975,7 +986,7 @@ def admin_command(message):
     if not is_admin(user_id):
         bot.send_message(message.chat.id, "❌ You are not authorized to use the admin panel.")
         return
-    bot.send_message(message.chat.id, "🛠️ Welcome to Admin Panel\n\nChoose an option below:", reply_markup=get_admin_panel_keyboard(user_id))
+    prompt_admin_password(message.chat.id, user_id)
 
 @bot.message_handler(commands=['cancel'])
 def cancel_operation(message):
@@ -988,7 +999,7 @@ def cancel_operation(message):
 @bot.message_handler(content_types=['document'])
 def handle_document_uploads(message):
     user_id = message.from_user.id
-    if user_states.get(user_id) == "waiting_for_zip_file" and is_admin(user_id):
+    if user_states.get(user_id) == "waiting_for_zip_file" and has_admin_access(user_id):
         country_name = temp_admin_data.get(user_id)
         file_info = bot.get_file(message.document.file_id)
         downloaded_file = bot.download_file(file_info.file_path)
@@ -1050,7 +1061,7 @@ def handle_all_messages(message):
             if not is_admin(user_id):
                 bot.send_message(message.chat.id, "❌ Unauthorized.")
                 return
-            bot.send_message(message.chat.id, "🛠️ Welcome to Admin Panel\n\nChoose an option below:", reply_markup=get_admin_panel_keyboard(user_id))
+            prompt_admin_password(message.chat.id, user_id)
             return
         elif is_products:
             bot.send_message(message.chat.id, t["products"], reply_markup=get_products_categories_keyboard(user_id))
@@ -1074,10 +1085,23 @@ def handle_all_messages(message):
             bot.send_message(message.chat.id, support_msg)
             return
 
-    # 2. Admin-only Input States (Always in English)
+    # 2. Admin Password Verification & Authenticated Admin Input States (Always in English)
     state = user_states.get(user_id, "")
 
-    if state == "waiting_for_trc20_addr" and is_admin(user_id):
+    if state == "waiting_for_admin_password":
+        user_states.pop(user_id, None)
+        if not is_admin(user_id):
+            bot.send_message(message.chat.id, "❌ Unauthorized.")
+            return
+        if (message.text or "").strip() == ADMIN_PASSWORD:
+            admin_authenticated[int(user_id)] = True
+            bot.send_message(message.chat.id, "✅ Password verified!\n\n🛠️ Welcome to Admin Panel\n\nChoose an option below:", reply_markup=get_admin_panel_keyboard(user_id))
+        else:
+            admin_authenticated[int(user_id)] = False
+            bot.send_message(message.chat.id, "❌ Incorrect admin password! Access denied.", reply_markup=get_main_menu_keyboard(user_id))
+        return
+
+    if state == "waiting_for_trc20_addr" and has_admin_access(user_id):
         new_addr = text.strip()
         if len(new_addr) < 10:
             bot.send_message(message.chat.id, "❌ Invalid TRC20 address! Please send a valid wallet address:")
@@ -1088,7 +1112,7 @@ def handle_all_messages(message):
         bot.send_message(message.chat.id, f"✅ TRC20 Address updated!\n`{new_addr}`", parse_mode="Markdown", reply_markup=get_deposit_settings_keyboard())
         return
 
-    if state == "waiting_for_bep20_addr" and is_admin(user_id):
+    if state == "waiting_for_bep20_addr" and has_admin_access(user_id):
         new_addr = text.strip()
         if len(new_addr) < 10:
             bot.send_message(message.chat.id, "❌ Invalid BEP20 address! Please send a valid wallet address:")
@@ -1099,7 +1123,7 @@ def handle_all_messages(message):
         bot.send_message(message.chat.id, f"✅ BEP20 Address updated!\n`{new_addr}`", parse_mode="Markdown", reply_markup=get_deposit_settings_keyboard())
         return
 
-    if state == "waiting_for_trc20_min" and is_admin(user_id):
+    if state == "waiting_for_trc20_min" and has_admin_access(user_id):
         try:
             new_min = float(text.strip())
             if new_min <= 0:
@@ -1113,7 +1137,7 @@ def handle_all_messages(message):
             bot.send_message(message.chat.id, "❌ Invalid number! Please enter a valid amount (e.g., 2.50 or 5):")
         return
 
-    if state == "waiting_for_bep20_min" and is_admin(user_id):
+    if state == "waiting_for_bep20_min" and has_admin_access(user_id):
         try:
             new_min = float(text.strip())
             if new_min <= 0:
@@ -1127,7 +1151,7 @@ def handle_all_messages(message):
             bot.send_message(message.chat.id, "❌ Invalid number! Please enter a valid amount (e.g., 2.50 or 5):")
         return
 
-    if state == "waiting_for_new_support_username" and is_admin(user_id):
+    if state == "waiting_for_new_support_username" and has_admin_access(user_id):
         new_support = text.strip()
         if not new_support:
             return
@@ -1139,7 +1163,7 @@ def handle_all_messages(message):
         bot.send_message(message.chat.id, f"✅ Support admin username successfully updated to: {support_admin_username}", reply_markup=get_admin_panel_keyboard(user_id))
         return
 
-    if state.startswith("waiting_for_vpn_price_edit_") and is_admin(user_id):
+    if state.startswith("waiting_for_vpn_price_edit_") and has_admin_access(user_id):
         vpn_key = state.replace("waiting_for_vpn_price_edit_", "")
         try:
             new_price = float(text.strip())
@@ -1154,7 +1178,7 @@ def handle_all_messages(message):
         user_states.pop(user_id, None)
         return
 
-    if state.startswith("waiting_for_gmail_price_edit_") and is_admin(user_id):
+    if state.startswith("waiting_for_gmail_price_edit_") and has_admin_access(user_id):
         gmail_key = state.replace("waiting_for_gmail_price_edit_", "")
         try:
             new_price = float(text.strip())
@@ -1169,7 +1193,7 @@ def handle_all_messages(message):
         user_states.pop(user_id, None)
         return
 
-    if state.startswith("waiting_for_gv_price_edit_") and is_admin(user_id):
+    if state.startswith("waiting_for_gv_price_edit_") and has_admin_access(user_id):
         gv_key = state.replace("waiting_for_gv_price_edit_", "")
         try:
             new_price = float(text.strip())
@@ -1184,19 +1208,19 @@ def handle_all_messages(message):
         user_states.pop(user_id, None)
         return
 
-    if state == "waiting_for_vpn_name" and is_admin(user_id):
+    if state == "waiting_for_vpn_name" and has_admin_access(user_id):
         temp_admin_data[f"vpn_name_{user_id}"] = text.strip()
         user_states[user_id] = "waiting_for_vpn_duration"
         bot.send_message(message.chat.id, "⏱️ Now enter the duration (e.g., 1 Month, 7 Days):")
         return
 
-    if state == "waiting_for_vpn_duration" and is_admin(user_id):
+    if state == "waiting_for_vpn_duration" and has_admin_access(user_id):
         temp_admin_data[f"vpn_duration_{user_id}"] = text.strip()
         user_states[user_id] = "waiting_for_vpn_price"
         bot.send_message(message.chat.id, "💵 Now enter the price in USD (e.g., 5.00):")
         return
 
-    if state == "waiting_for_vpn_price" and is_admin(user_id):
+    if state == "waiting_for_vpn_price" and has_admin_access(user_id):
         try:
             vpn_price = float(text.strip())
             vpn_name = temp_admin_data.get(f"vpn_name_{user_id}")
@@ -1219,7 +1243,7 @@ def handle_all_messages(message):
             bot.send_message(message.chat.id, "❌ Invalid price! Please enter a valid number (e.g., 5.00):")
         return
 
-    if state.startswith("waiting_for_vpn_stock_") and is_admin(user_id):
+    if state.startswith("waiting_for_vpn_stock_") and has_admin_access(user_id):
         vpn_key = state.replace("waiting_for_vpn_stock_", "")
         lines = text.strip().split("\n")
         added_count = 0
@@ -1235,7 +1259,7 @@ def handle_all_messages(message):
         bot.send_message(message.chat.id, f"✅ Successfully added {added_count} stock items to VPN!", reply_markup=get_admin_panel_keyboard(user_id))
         return
 
-    if state == "waiting_for_gg_type" and is_admin(user_id):
+    if state == "waiting_for_gg_type" and has_admin_access(user_id):
         gg_choice = text.strip()
         if "1" in gg_choice:
             temp_admin_data[f"gg_cat_{user_id}"] = "Gmail"
@@ -1246,13 +1270,13 @@ def handle_all_messages(message):
         user_states[user_id] = "waiting_for_gg_name"
         return
 
-    if state == "waiting_for_gg_name" and is_admin(user_id):
+    if state == "waiting_for_gg_name" and has_admin_access(user_id):
         temp_admin_data[f"gg_name_{user_id}"] = text.strip()
         user_states[user_id] = "waiting_for_gg_price"
         bot.send_message(message.chat.id, "💵 Enter price in USD (e.g., 0.80):")
         return
 
-    if state == "waiting_for_gg_price" and is_admin(user_id):
+    if state == "waiting_for_gg_price" and has_admin_access(user_id):
         try:
             price = float(text.strip())
             cat = temp_admin_data.get(f"gg_cat_{user_id}")
@@ -1274,7 +1298,7 @@ def handle_all_messages(message):
             bot.send_message(message.chat.id, "❌ Invalid price! Please enter numbers only:")
         return
 
-    if state.startswith("waiting_for_gg_stock_") and is_admin(user_id):
+    if state.startswith("waiting_for_gg_stock_") and has_admin_access(user_id):
         key = state.replace("waiting_for_gg_stock_", "")
         lines = text.strip().split("\n")
         added_count = 0
@@ -1302,7 +1326,7 @@ def handle_all_messages(message):
         bot.send_message(message.chat.id, f"✅ Successfully added {added_count} accounts/stock!", reply_markup=get_admin_panel_keyboard(user_id))
         return
 
-    if state == "waiting_for_mgmt_search" and is_admin(user_id):
+    if state == "waiting_for_mgmt_search" and has_admin_access(user_id):
         user_states.pop(user_id, None)
         try:
             target = int(text.strip())
@@ -1313,7 +1337,7 @@ def handle_all_messages(message):
         bot.send_message(message.chat.id, get_user_detail_text(target, user_id), reply_markup=get_user_detail_keyboard(target, user_id))
         return
 
-    if state.startswith("waiting_for_mgmt_bal_") and is_admin(user_id):
+    if state.startswith("waiting_for_mgmt_bal_") and has_admin_access(user_id):
         parts = state.replace("waiting_for_mgmt_bal_", "").split("_")
         action = parts[0]
         target_uid = int(parts[1])
@@ -1351,7 +1375,7 @@ def handle_all_messages(message):
             pass
         return
 
-    if state == "waiting_for_new_country" and is_admin(user_id):
+    if state == "waiting_for_new_country" and has_admin_access(user_id):
         raw_input = text.strip()
         if "|" in raw_input:
             en_part, zh_part = [p.strip() for p in raw_input.split("|", 1)]
@@ -1375,7 +1399,7 @@ def handle_all_messages(message):
             user_states.pop(user_id, None)
         return
 
-    if state == "waiting_for_country_code" and is_admin(user_id):
+    if state == "waiting_for_country_code" and has_admin_access(user_id):
         c_code = text.strip()
         c_info = temp_admin_data.get(user_id)
         if isinstance(c_info, dict):
@@ -1398,7 +1422,7 @@ def handle_all_messages(message):
         temp_admin_data.pop(user_id, None)
         return
 
-    if state.startswith("waiting_for_edit_price_") and is_admin(user_id):
+    if state.startswith("waiting_for_edit_price_") and has_admin_access(user_id):
         country_name = state.replace("waiting_for_edit_price_", "")
         try:
             new_price = float(text.strip())
@@ -1415,7 +1439,7 @@ def handle_all_messages(message):
         user_states.pop(user_id, None)
         return
 
-    if state.startswith("waiting_for_rename_country_") and is_admin(user_id):
+    if state.startswith("waiting_for_rename_country_") and has_admin_access(user_id):
         old_country = state.replace("waiting_for_rename_country_", "")
         raw_input = text.strip()
         if "|" in raw_input:
@@ -1449,7 +1473,7 @@ def handle_all_messages(message):
         user_states.pop(user_id, None)
         return
 
-    if state == "waiting_for_broadcast_message" and is_admin(user_id):
+    if state == "waiting_for_broadcast_message" and has_admin_access(user_id):
         user_states.pop(user_id, None)
         success_count = 0
         fail_count = 0
@@ -1466,7 +1490,7 @@ def handle_all_messages(message):
         bot.send_message(message.chat.id, bc_res, reply_markup=get_main_menu_keyboard(user_id))
         return
 
-    if state == "waiting_for_zip_2fa" and is_admin(user_id):
+    if state == "waiting_for_zip_2fa" and has_admin_access(user_id):
         tfa_code = text.strip()
         country_name = temp_admin_data.get(user_id)
         raw_zip_bytes = temp_admin_data.get(f"zip_bytes_{user_id}")
@@ -1750,9 +1774,17 @@ def handle_inline_clicks(call):
     lang_code = get_lang(user_id)
     t = LANG[lang_code]
 
-    if call.data == "admin_deposit_settings_menu":
+    # Guard all admin callbacks behind password authentication
+    if call.data.startswith("admin_") or call.data.startswith("mgmt_") or call.data.startswith("vpn_") or call.data.startswith("gg_") or call.data.startswith("select_zip_country_"):
         if not is_admin(user_id):
+            bot.answer_callback_query(call.id, "Unauthorized", show_alert=True)
             return
+        if not has_admin_access(user_id):
+            bot.answer_callback_query(call.id, "Enter admin password first", show_alert=True)
+            prompt_admin_password(call.message.chat.id, user_id)
+            return
+
+    if call.data == "admin_deposit_settings_menu":
         user_states.pop(user_id, None)
         bot.answer_callback_query(call.id, "Deposit Settings")
         try:
@@ -1762,8 +1794,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_set_trc20_addr":
-        if not is_admin(user_id):
-            return
         user_states[user_id] = "waiting_for_trc20_addr"
         curr = deposit_settings.get("trc20_address", DEFAULT_DEPOSIT_SETTINGS["trc20_address"])
         bot.answer_callback_query(call.id, "Edit TRC20 Address")
@@ -1774,8 +1804,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_set_bep20_addr":
-        if not is_admin(user_id):
-            return
         user_states[user_id] = "waiting_for_bep20_addr"
         curr = deposit_settings.get("bep20_address", DEFAULT_DEPOSIT_SETTINGS["bep20_address"])
         bot.answer_callback_query(call.id, "Edit BEP20 Address")
@@ -1786,8 +1814,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_set_trc20_min":
-        if not is_admin(user_id):
-            return
         user_states[user_id] = "waiting_for_trc20_min"
         curr_min = float(deposit_settings.get("trc20_min", 2.50))
         bot.answer_callback_query(call.id, "Edit TRC20 Min Deposit")
@@ -1798,8 +1824,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_set_bep20_min":
-        if not is_admin(user_id):
-            return
         user_states[user_id] = "waiting_for_bep20_min"
         curr_min = float(deposit_settings.get("bep20_min", 2.50))
         bot.answer_callback_query(call.id, "Edit BEP20 Min Deposit")
@@ -1810,8 +1834,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_change_support":
-        if not is_admin(user_id):
-            return
         user_states[user_id] = "waiting_for_new_support_username"
         bot.answer_callback_query(call.id, "Change Support Username")
         try:
@@ -1821,8 +1843,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_telegram_accounts_menu":
-        if not is_admin(user_id):
-            return
         bot.answer_callback_query(call.id, "Telegram Accounts Menu")
         try:
             bot.edit_message_text("📱 Telegram Account Management\n\nChoose an option below:", call.message.chat.id, call.message.message_id, reply_markup=get_telegram_admin_menu_keyboard(user_id))
@@ -1831,8 +1851,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_vpn_menu":
-        if not is_admin(user_id):
-            return
         bot.answer_callback_query(call.id, "VPN Management")
         try:
             bot.edit_message_text("🔒 VPN Management\n\nChoose an option below:", call.message.chat.id, call.message.message_id, reply_markup=get_vpn_admin_menu_keyboard(user_id))
@@ -1841,8 +1859,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_gmail_gv_menu":
-        if not is_admin(user_id):
-            return
         bot.answer_callback_query(call.id, "Gmail/GV Management")
         try:
             bot.edit_message_text("📧 Gmail & Google Voice Management\n\nChoose an option below:", call.message.chat.id, call.message.message_id, reply_markup=get_gmail_gv_admin_menu_keyboard(user_id))
@@ -1851,8 +1867,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_vpn_price_menu":
-        if not is_admin(user_id):
-            return
         markup = types.InlineKeyboardMarkup(row_width=1)
         vpn_items = product_inventory.get("VPN", {}).get("items", {})
         for k, v in vpn_items.items():
@@ -1868,8 +1882,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data.startswith("vpn_edit_price_"):
-        if not is_admin(user_id):
-            return
         vpn_key = call.data.replace("vpn_edit_price_", "")
         user_states[user_id] = f"waiting_for_vpn_price_edit_{vpn_key}"
         curr_price = product_inventory["VPN"]["items"].get(vpn_key, {}).get("price", 0.0)
@@ -1881,8 +1893,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_gmail_price_menu":
-        if not is_admin(user_id):
-            return
         markup = types.InlineKeyboardMarkup(row_width=1)
         gmail_items = product_inventory.get("Gmail", {}).get("items", {})
         for k, v in gmail_items.items():
@@ -1898,8 +1908,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data.startswith("gmail_edit_price_"):
-        if not is_admin(user_id):
-            return
         gmail_key = call.data.replace("gmail_edit_price_", "")
         user_states[user_id] = f"waiting_for_gmail_price_edit_{gmail_key}"
         curr_price = product_inventory["Gmail"]["items"].get(gmail_key, {}).get("price", 0.0)
@@ -1911,8 +1919,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_gv_price_menu":
-        if not is_admin(user_id):
-            return
         markup = types.InlineKeyboardMarkup(row_width=1)
         gv_items = product_inventory.get("Google_Voice", {}).get("items", {})
         for k, v in gv_items.items():
@@ -1928,8 +1934,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data.startswith("gv_edit_price_"):
-        if not is_admin(user_id):
-            return
         gv_key = call.data.replace("gv_edit_price_", "")
         user_states[user_id] = f"waiting_for_gv_price_edit_{gv_key}"
         curr_price = product_inventory["Google_Voice"]["items"].get(gv_key, {}).get("price", 0.0)
@@ -1941,8 +1945,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_vpn_add":
-        if not is_admin(user_id):
-            return
         user_states[user_id] = "waiting_for_vpn_name"
         bot.answer_callback_query(call.id, "Add VPN")
         try:
@@ -1952,8 +1954,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_vpn_edit_delete":
-        if not is_admin(user_id):
-            return
         markup = types.InlineKeyboardMarkup(row_width=1)
         vpn_items = product_inventory.get("VPN", {}).get("items", {})
         for k, v in vpn_items.items():
@@ -1971,8 +1971,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data.startswith("vpn_add_stock_"):
-        if not is_admin(user_id):
-            return
         vpn_key = call.data.replace("vpn_add_stock_", "")
         user_states[user_id] = f"waiting_for_vpn_stock_{vpn_key}"
         bot.answer_callback_query(call.id, "Add Stock")
@@ -1983,8 +1981,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data.startswith("vpn_del_"):
-        if not is_admin(user_id):
-            return
         vpn_key = call.data.replace("vpn_del_", "")
         if vpn_key in product_inventory.get("VPN", {}).get("items", {}):
             del product_inventory["VPN"]["items"][vpn_key]
@@ -1997,8 +1993,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_gg_add":
-        if not is_admin(user_id):
-            return
         user_states[user_id] = "waiting_for_gg_type"
         bot.answer_callback_query(call.id, "Add Gmail/GV")
         try:
@@ -2008,8 +2002,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_gg_edit_delete":
-        if not is_admin(user_id):
-            return
         markup = types.InlineKeyboardMarkup(row_width=1)
         for cat_k in ["Gmail", "Google_Voice"]:
             items = product_inventory.get(cat_k, {}).get("items", {})
@@ -2028,8 +2020,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data.startswith("gg_add_stock_"):
-        if not is_admin(user_id):
-            return
         gg_key = call.data.replace("gg_add_stock_", "")
         user_states[user_id] = f"waiting_for_gg_stock_{gg_key}"
         bot.answer_callback_query(call.id, "Add Stock")
@@ -2040,8 +2030,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data.startswith("gg_del_"):
-        if not is_admin(user_id):
-            return
         gg_key = call.data.replace("gg_del_", "")
         for cat_k in ["Gmail", "Google_Voice"]:
             if gg_key in product_inventory.get(cat_k, {}).get("items", {}):
@@ -2131,9 +2119,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "admin_management":
-        if not is_admin(user_id):
-            bot.answer_callback_query(call.id, "Unauthorized", show_alert=True)
-            return
         bot.answer_callback_query(call.id, "Management")
         total_users = len(all_users)
         text = (
@@ -2146,8 +2131,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data.startswith("mgmt_users_"):
-        if not is_admin(user_id):
-            return
         try:
             page = int(call.data.replace("mgmt_users_", ""))
         except Exception:
@@ -2164,8 +2147,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "mgmt_search_user":
-        if not is_admin(user_id):
-            return
         user_states[user_id] = "waiting_for_mgmt_search"
         bot.answer_callback_query(call.id, "Search User")
         try:
@@ -2175,8 +2156,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "mgmt_top_balance":
-        if not is_admin(user_id):
-            return
         bot.answer_callback_query(call.id, "Top Balance")
         top = sorted(all_users, key=lambda u: user_balances.get(int(u), 0.0), reverse=True)[:10]
         markup = types.InlineKeyboardMarkup(row_width=1)
@@ -2191,8 +2170,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data.startswith("mgmt_user_"):
-        if not is_admin(user_id):
-            return
         target_uid = int(call.data.replace("mgmt_user_", ""))
         bot.answer_callback_query(call.id, f"User {target_uid}")
         try:
@@ -2202,8 +2179,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data.startswith("mgmt_bal_add_") or call.data.startswith("mgmt_bal_sub_") or call.data.startswith("mgmt_bal_set_"):
-        if not is_admin(user_id):
-            return
         rest = call.data.replace("mgmt_bal_", "")
         action, target_uid = rest.split("_")
         user_states[user_id] = f"waiting_for_mgmt_bal_{action}_{target_uid}"
@@ -2220,8 +2195,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data.startswith("mgmt_bal_reset_"):
-        if not is_admin(user_id):
-            return
         target_uid = int(call.data.replace("mgmt_bal_reset_", ""))
         old_bal = user_balances.get(target_uid, 0.0)
         user_balances[target_uid] = 0.0
@@ -2240,8 +2213,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data.startswith("mgmt_hist_pur_"):
-        if not is_admin(user_id):
-            return
         target_uid = int(call.data.replace("mgmt_hist_pur_", ""))
         pur = user_purchases.get(target_uid, [])
         txt = "\n".join([p.get("text", "") if isinstance(p, dict) else str(p) for p in pur[-20:]]) or "No purchases yet."
@@ -2255,8 +2226,6 @@ def handle_inline_clicks(call):
         return
 
     if call.data.startswith("mgmt_hist_dep_"):
-        if not is_admin(user_id):
-            return
         target_uid = int(call.data.replace("mgmt_hist_dep_", ""))
         dep = user_deposits.get(target_uid, [])
         txt = "\n".join([d.get("text", "") if isinstance(d, dict) else str(d) for d in dep[-20:]]) or "No deposits yet."
@@ -2395,8 +2364,6 @@ def handle_inline_clicks(call):
         return
 
     elif call.data == "admin_broadcast_start":
-        if not is_admin(user_id):
-            return
         user_states[user_id] = "waiting_for_broadcast_message"
         bot.answer_callback_query(call.id, "Broadcast Mode")
         try:
@@ -2406,8 +2373,6 @@ def handle_inline_clicks(call):
         return
 
     elif call.data == "admin_add_country":
-        if not is_admin(user_id):
-            return
         user_states[user_id] = "waiting_for_new_country"
         bot.answer_callback_query(call.id, "Add Telegram Country")
         try:
@@ -2417,8 +2382,6 @@ def handle_inline_clicks(call):
         return
 
     elif call.data == "admin_edit_delete_countries_menu":
-        if not is_admin(user_id):
-            return
         markup = types.InlineKeyboardMarkup(row_width=1)
         proto_items = product_inventory.get("Countries", {}).get("items", {})
         if proto_items:
@@ -2437,8 +2400,6 @@ def handle_inline_clicks(call):
         return
 
     elif call.data == "admin_edit_countries_price_menu":
-        if not is_admin(user_id):
-            return
         markup = types.InlineKeyboardMarkup(row_width=1)
         proto_items = product_inventory.get("Countries", {}).get("items", {})
         if proto_items:
@@ -2455,8 +2416,6 @@ def handle_inline_clicks(call):
         return
 
     elif call.data.startswith("admin_edit_price_"):
-        if not is_admin(user_id):
-            return
         country_name = call.data.replace("admin_edit_price_", "")
         user_states[user_id] = f"waiting_for_edit_price_{country_name}"
         c_obj = product_inventory["Countries"]["items"].get(country_name, {})
@@ -2470,8 +2429,6 @@ def handle_inline_clicks(call):
         return
 
     elif call.data.startswith("admin_rename_country_"):
-        if not is_admin(user_id):
-            return
         country_name = call.data.replace("admin_rename_country_", "")
         user_states[user_id] = f"waiting_for_rename_country_{country_name}"
         c_obj = product_inventory["Countries"]["items"].get(country_name, {})
@@ -2484,8 +2441,6 @@ def handle_inline_clicks(call):
         return
 
     elif call.data.startswith("admin_delete_country_"):
-        if not is_admin(user_id):
-            return
         country_name = call.data.replace("admin_delete_country_", "")
         proto_items = product_inventory.get("Countries", {}).get("items", {})
         if country_name in proto_items:
@@ -2510,8 +2465,6 @@ def handle_inline_clicks(call):
         return
 
     elif call.data == "admin_add_zip_menu":
-        if not is_admin(user_id):
-            return
         markup = types.InlineKeyboardMarkup(row_width=1)
         countries = product_inventory.get("Countries", {}).get("items", {})
         for c_k, c_v in countries.items():
@@ -2526,8 +2479,6 @@ def handle_inline_clicks(call):
         return
 
     elif call.data.startswith("select_zip_country_"):
-        if not is_admin(user_id):
-            return
         country_name = call.data.replace("select_zip_country_", "")
         c_obj = product_inventory["Countries"]["items"].get(country_name, {})
         c_disp = get_item_display_name(c_obj, country_name, "en")
@@ -2541,8 +2492,6 @@ def handle_inline_clicks(call):
         return
 
     elif call.data == "admin_back":
-        if not is_admin(user_id):
-            return
         user_states.pop(user_id, None)
         try:
             bot.edit_message_text("🛠️ Welcome to Admin Panel\n\nChoose an option below:", call.message.chat.id, call.message.message_id, reply_markup=get_admin_panel_keyboard(user_id))
