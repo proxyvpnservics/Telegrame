@@ -58,21 +58,54 @@ def webhook():
 # --------------------------------------------------------------------------
 
 DEFAULT_COUNTRY_NAMES = {
-    "Bangladesh": {"en": "Bangladesh", "zh": "孟加拉国"},
-    "Canada": {"en": "Canada", "zh": "加拿大"},
-    "USA": {"en": "USA", "zh": "美国"},
-    "United States": {"en": "United States", "zh": "美国"},
-    "UK": {"en": "UK", "zh": "英国"},
-    "United Kingdom": {"en": "United Kingdom", "zh": "英国"},
-    "India": {"en": "India", "zh": "印度"},
-    "Vietnam": {"en": "Vietnam", "zh": "越南"},
-    "Thailand": {"en": "Thailand", "zh": "泰国"},
-    "Indonesia": {"en": "Indonesia", "zh": "印度尼西亚"},
-    "Malaysia": {"en": "Malaysia", "zh": "马来西亚"},
-    "Philippines": {"en": "Philippines", "zh": "菲律宾"},
-    "Russia": {"en": "Russia", "zh": "俄罗斯"},
-    "Germany": {"en": "Germany", "zh": "德国"},
-    "France": {"en": "France", "zh": "法国"},
+    "bangladesh": {"en": "Bangladesh", "zh": "孟加拉国"},
+    "canada": {"en": "Canada", "zh": "加拿大"},
+    "usa": {"en": "USA", "zh": "美国"},
+    "united states": {"en": "United States", "zh": "美国"},
+    "uk": {"en": "UK", "zh": "英国"},
+    "united kingdom": {"en": "United Kingdom", "zh": "英国"},
+    "india": {"en": "India", "zh": "印度"},
+    "vietnam": {"en": "Vietnam", "zh": "越南"},
+    "thailand": {"en": "Thailand", "zh": "泰国"},
+    "indonesia": {"en": "Indonesia", "zh": "印度尼西亚"},
+    "malaysia": {"en": "Malaysia", "zh": "马来西亚"},
+    "philippines": {"en": "Philippines", "zh": "菲律宾"},
+    "russia": {"en": "Russia", "zh": "俄罗斯"},
+    "germany": {"en": "Germany", "zh": "德国"},
+    "france": {"en": "France", "zh": "法国"},
+    "brazil": {"en": "Brazil", "zh": "巴西"},
+    "spain": {"en": "Spain", "zh": "西班牙"},
+    "ethiopia": {"en": "Ethiopia", "zh": "埃塞俄比亚"},
+    "israel": {"en": "Israel", "zh": "以色列"},
+    "myanmar": {"en": "Myanmar", "zh": "缅甸"},
+    "saudi arabia": {"en": "Saudi Arabia", "zh": "沙特阿拉伯"},
+    "uzbekistan": {"en": "Uzbekistan", "zh": "乌兹别克斯坦"},
+    "pakistan": {"en": "Pakistan", "zh": "巴基斯坦"},
+    "nepal": {"en": "Nepal", "zh": "尼泊尔"},
+    "turkey": {"en": "Turkey", "zh": "土耳其"},
+    "egypt": {"en": "Egypt", "zh": "埃及"},
+    "nigeria": {"en": "Nigeria", "zh": "尼日利亚"},
+    "south africa": {"en": "South Africa", "zh": "南非"},
+    "japan": {"en": "Japan", "zh": "日本"},
+    "south korea": {"en": "South Korea", "zh": "韩国"},
+    "australia": {"en": "Australia", "zh": "澳大利亚"},
+    "italy": {"en": "Italy", "zh": "意大利"},
+    "netherlands": {"en": "Netherlands", "zh": "荷兰"},
+    "poland": {"en": "Poland", "zh": "波兰"},
+    "ukraine": {"en": "Ukraine", "zh": "乌克兰"},
+    "argentina": {"en": "Argentina", "zh": "阿根廷"},
+    "colombia": {"en": "Colombia", "zh": "哥伦比亚"},
+    "mexico": {"en": "Mexico", "zh": "墨西哥"},
+    "uae": {"en": "UAE", "zh": "阿联酋"},
+    "united arab emirates": {"en": "United Arab Emirates", "zh": "阿联酋"},
+    "qatar": {"en": "Qatar", "zh": "卡塔尔"},
+    "kuwait": {"en": "Kuwait", "zh": "科威特"},
+    "cambodia": {"en": "Cambodia", "zh": "柬埔寨"},
+    "laos": {"en": "Laos", "zh": "老挝"},
+    "singapore": {"en": "Singapore", "zh": "新加坡"},
+    "hong kong": {"en": "Hong Kong", "zh": "中国香港"},
+    "taiwan": {"en": "Taiwan", "zh": "中国台湾"},
+    "macao": {"en": "Macao", "zh": "中国澳门"},
 }
 
 # Database Setup with Categories (Fallback if Firebase is empty)
@@ -208,12 +241,16 @@ def load_data_from_firebase():
                         if not isinstance(names_obj, dict):
                             names_obj = {}
                             item_val["names"] = names_obj
-                        if item_key in DEFAULT_COUNTRY_NAMES:
-                            if not names_obj.get("en"):
-                                names_obj["en"] = DEFAULT_COUNTRY_NAMES[item_key]["en"]
+
+                        lookup_key = (names_obj.get("en") or item_key or "").strip().lower()
+                        if lookup_key in DEFAULT_COUNTRY_NAMES:
+                            default_en = DEFAULT_COUNTRY_NAMES[lookup_key]["en"]
+                            default_zh = DEFAULT_COUNTRY_NAMES[lookup_key]["zh"]
+                            if not names_obj.get("en") or names_obj.get("en").strip().lower() == item_key.strip().lower():
+                                names_obj["en"] = default_en
                                 inventory_updated = True
-                            if not names_obj.get("zh"):
-                                names_obj["zh"] = DEFAULT_COUNTRY_NAMES[item_key]["zh"]
+                            if not names_obj.get("zh") or names_obj.get("zh").strip().lower() == item_key.strip().lower():
+                                names_obj["zh"] = default_zh
                                 inventory_updated = True
                         else:
                             if not names_obj.get("en"):
@@ -1078,8 +1115,13 @@ def handle_all_messages(message):
         if "|" in raw_input:
             en_part, zh_part = [p.strip() for p in raw_input.split("|", 1)]
         else:
-            en_part = raw_input.capitalize()
-            zh_part = raw_input
+            lookup = raw_input.lower()
+            if lookup in DEFAULT_COUNTRY_NAMES:
+                en_part = DEFAULT_COUNTRY_NAMES[lookup]["en"]
+                zh_part = DEFAULT_COUNTRY_NAMES[lookup]["zh"]
+            else:
+                en_part = raw_input.title()
+                zh_part = raw_input
 
         c_key = en_part
         proto_items = product_inventory.setdefault("Countries", {"type": "countries", "items": {}}).setdefault("items", {})
@@ -1153,8 +1195,13 @@ def handle_all_messages(message):
         if "|" in raw_input:
             en_part, zh_part = [p.strip() for p in raw_input.split("|", 1)]
         else:
-            en_part = raw_input.capitalize()
-            zh_part = raw_input
+            lookup = raw_input.lower()
+            if lookup in DEFAULT_COUNTRY_NAMES:
+                en_part = DEFAULT_COUNTRY_NAMES[lookup]["en"]
+                zh_part = DEFAULT_COUNTRY_NAMES[lookup]["zh"]
+            else:
+                en_part = raw_input.title()
+                zh_part = raw_input
 
         proto_items = product_inventory.get("Countries", {}).get("items", {})
         if old_country in proto_items:
