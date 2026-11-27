@@ -106,7 +106,21 @@ DEFAULT_COUNTRY_NAMES = {
     "hong kong": {"en": "Hong Kong", "zh": "中国香港"},
     "taiwan": {"en": "Taiwan", "zh": "中国台湾"},
     "macao": {"en": "Macao", "zh": "中国澳门"},
+    "china": {"en": "China", "zh": "中国"},
 }
+
+DEFAULT_ZH_ITEM_NAMES = {
+    "gv_us_random": "美国谷歌语音账号（随机）",
+    "gmail_old": "老号邮箱",
+    "vpn_1month": "高级加速服务（一个月）",
+    "countries": "通讯账号",
+    "google_voice": "谷歌语音",
+    "gmail": "邮箱账号",
+    "vpn": "加速服务",
+}
+
+def _contains_chinese(text):
+    return any('\u4e00' <= ch <= '\u9fff' for ch in str(text or ""))
 
 # Database Setup with Categories (Fallback if Firebase is empty)
 DEFAULT_DATABASE = {
@@ -114,6 +128,7 @@ DEFAULT_DATABASE = {
     "product_inventory": {
         "Countries": {
             "type": "countries",
+            "names": {"en": "Telegram Accounts", "zh": "通讯账号"},
             "items": {
                 "Bangladesh": {
                     "code": "+880",
@@ -125,34 +140,35 @@ DEFAULT_DATABASE = {
         },
         "Google_Voice": {
             "type": "digital_goods",
-            "names": {"en": "Google Voice", "zh": "谷歌Voice"},
+            "names": {"en": "Google Voice", "zh": "谷歌语音"},
             "items": {
                 "GV_US_Random": {
                     "price": 2.50,
-                    "names": {"en": "US Google Voice (Random)", "zh": "美国谷歌Voice(随机)"},
+                    "names": {"en": "US Google Voice (Random)", "zh": "美国谷歌语音账号（随机）"},
                     "accounts": []
                 }
             }
         },
         "Gmail": {
             "type": "digital_goods",
-            "names": {"en": "Gmail Accounts", "zh": "Gmail 邮箱"},
+            "names": {"en": "Gmail Accounts", "zh": "邮箱账号"},
             "items": {
                 "Gmail_Old": {
                     "price": 0.80,
-                    "names": {"en": "Old Aged Gmail", "zh": "老号 Gmail"},
+                    "names": {"en": "Old Aged Gmail", "zh": "老号邮箱"},
                     "accounts": []
                 }
             }
         },
         "VPN": {
             "type": "digital_goods",
-            "names": {"en": "VPN Services", "zh": "VPN 服务"},
+            "names": {"en": "VPN Services", "zh": "加速服务"},
             "items": {
                 "VPN_1Month": {
                     "price": 5.00,
                     "duration": "1 Month",
-                    "names": {"en": "Premium VPN 1 Month", "zh": "高级 VPN 1个月"},
+                    "duration_zh": "一个月",
+                    "names": {"en": "Premium VPN 1 Month", "zh": "高级加速服务（一个月）"},
                     "accounts": []
                 }
             }
@@ -184,13 +200,18 @@ def get_item_display_name(item_val, item_key, lang_code="en"):
         en_val = str(names.get("en") or "").strip()
         key_val = str(item_key or "").strip()
 
-        if zh_val and zh_val.lower() != key_val.lower() and zh_val.lower() != en_val.lower():
+        if _contains_chinese(zh_val):
             return zh_val
         if matched_default and matched_default.get("zh"):
             return matched_default["zh"]
-        if zh_val:
+
+        for cand in candidates:
+            if cand in DEFAULT_ZH_ITEM_NAMES:
+                return DEFAULT_ZH_ITEM_NAMES[cand]
+
+        if zh_val and zh_val.lower() != key_val.lower() and zh_val.lower() != en_val.lower():
             return zh_val
-        return en_val or key_val
+        return "未命名项目"
     else:
         en_val = str(names.get("en") or "").strip()
         key_val = str(item_key or "").strip()
@@ -199,6 +220,37 @@ def get_item_display_name(item_val, item_key, lang_code="en"):
         if matched_default and matched_default.get("en"):
             return matched_default["en"]
         return en_val or key_val
+
+def get_duration_display(item_val, lang_code="en"):
+    if not isinstance(item_val, dict):
+        return ""
+    if lang_code == "zh":
+        zh_dur = str(item_val.get("duration_zh") or "").strip()
+        if zh_dur:
+            return f"（{zh_dur}）"
+        raw_dur = str(item_val.get("duration") or "").strip().lower()
+        if not raw_dur:
+            return ""
+        mapping = {
+            "1 month": "一个月",
+            "1个月": "一个月",
+            "7 days": "七天",
+            "30 days": "三十天",
+        }
+        for k, v in mapping.items():
+            if k in raw_dur:
+                return f"（{v}）"
+        digits = "".join(ch for ch in raw_dur if ch.isdigit())
+        if "month" in raw_dur:
+            return f"（{digits or '1'}个月）"
+        if "day" in raw_dur:
+            return f"（{digits or '1'}天）"
+        if "year" in raw_dur:
+            return f"（{digits or '1'}年）"
+        return ""
+    else:
+        dur = str(item_val.get("duration") or "").strip()
+        return f" ({dur})" if dur else ""
 
 # ----------------- FIREBASE HELPER FUNCTIONS -----------------
 def fb_get(path):
@@ -414,7 +466,7 @@ LANG = {
         "txid_used": "❌ This Order ID / TxID has already been used! Each ID can only be used once for a deposit."
     },
     "zh": {
-        "welcome": "📍 主菜单\n👋 你好 {user_name}！\n\n欢迎使用电报机器人！\n\n主要功能：\n• 用户中心 - 管理您的账户\n• 立即购买 - 浏览并购买产品（电报、谷歌Voice、Gmail、VPN）\n• 账户充值 - 多种支付方式\n• 客服支持：{support_user} - 7/24在线服务\n• 语言设置 - 切换语言选项\n• 搜索产品 - 按国家名称或区号搜索产品\n\n提示：\n点击下方按钮访问各项功能！",
+        "welcome": "📍 主菜单\n👋 你好 {user_name}！\n\n欢迎使用智能服务机器人！\n\n主要功能：\n• 用户中心 - 管理您的账户\n• 立即购买 - 浏览并购买各类账号与服务\n• 账户充值 - 多种支付方式\n• 客服支持：{support_user} - 7×24小时在线服务\n• 语言设置 - 切换语言选项\n• 搜索产品 - 按国家名称或区号搜索产品\n\n提示：\n点击下方按钮访问各项功能！",
         "products": "📁 选择分类 / 产品文件夹：",
         "account": (
             "╭───────────────┬──────────────────────╮\n"
@@ -424,10 +476,10 @@ LANG = {
             "│ 🧾 订单数     │ {purchased_total}                    │\n"
             "│ 👤 姓名       │ {name}         │\n"
             "│ 🆔 用户名     │ {username}        │\n"
-            "│ 📱 聊天ID     │ {user_id}          │\n"
+            "│ 📱 聊天编号   │ {user_id}          │\n"
             "╰───────────────┴──────────────────────╯"
         ),
-        "deposit": "请选择充值金额 (USDT)：",
+        "deposit": "请选择充值金额（泰达币）：",
         "support": "📞 支持中心\n\n如有任何帮助、问题或协助，请直接联系我们的支持管理员：\n👉 {support_user}",
         "language": "🌐 语言设置\n\n请点击下方按钮切换语言：",
         "admin": "🛠️ Welcome to Admin Panel\n\nChoose an option below:",
@@ -438,29 +490,29 @@ LANG = {
         "menu_lang": "🌐 语言设置",
         "menu_search": "🔍 搜索",
         "menu_admin": "🛠️ Admin Panel",
-        "search_prompt": "🔍 搜索产品\n\n请输入国家名称、产品名称或电话区号（例如：`+1`, `+880`, `美国`, `Gmail`）：",
-        "search_results_title": "🔍 '{query}' 的搜索结果：",
-        "search_no_results": "❌ 未找到与 '{query}' 匹配的产品。\n\n请尝试使用其他名称或区号搜索（例如：`+1`, `孟加拉国`, `VPN`）。",
+        "search_prompt": "🔍 搜索产品\n\n请输入国家名称、产品名称或区号（例如：`+1`、`+880`、`美国`、`孟加拉国`）：",
+        "search_results_title": "🔍 “{query}”的搜索结果：",
+        "search_no_results": "❌ 未找到与“{query}”匹配的产品。\n\n请尝试使用其他名称或区号搜索（例如：`+1`、`孟加拉国`）。",
         "select_qty": "🔢 选择数量：\n\n请选择您要购买的数量：",
         "select_country": "🌍 选择产品与规格：",
-        "back": "< 返回",
-        "main_menu": "< 主菜单",
+        "back": "‹ 返回",
+        "main_menu": "‹ 主菜单",
         "other_amt": "其他金额",
-        "cancel": "< 取消",
+        "cancel": "‹ 取消",
         "stock": "库存",
         "price": "价格",
         "purchase_success": "✅ 购买成功！",
         "insufficient_stock": "❌ 库存不足！可用库存：",
         "insufficient_balance": "❌ 余额不足！\n需要：",
         "balance_text": "剩余余额：",
-        "deposit_select_amt": "请输入自定义充值金额 (USDT，最低 $2.5)：",
+        "deposit_select_amt": "请输入自定义充值金额（泰达币，最低 $2.5）：",
         "min_network": "❌ 该网络最低充值金额为 $2.50！",
         "order_created": "[ 订单已创建 ]",
         "send_exact": "请准确发送",
         "credit_by_admin": "管理员验证后将自动为您的账户充值余额。",
-        "proof_prompt": "请发送您的付款凭证 / 交易单号 (TxID) / 截图：",
-        "proof_sent": "📤 您的付款凭证 / 订单号已成功发送给管理员，请等待验证。",
-        "txid_used": "❌ 此订单号 / TxID 已被使用！ 每个单号只能用于充值一次。"
+        "proof_prompt": "请发送您的付款凭证 / 交易单号 / 截图：",
+        "proof_sent": "📤 您的付款凭证 / 单号已成功发送给管理员，请等待验证。",
+        "txid_used": "❌ 此交易单号已被使用！每个单号只能用于充值一次。"
     }
 }
 
@@ -524,7 +576,7 @@ def perform_product_search(chat_id, user_id, query_text):
                 total_stock = len(item_val.get("accounts", [])) + zip_stock
                 raw_code = str(item_val.get("code") or "").strip()
 
-                label = f"{disp_name} ({raw_code})" if raw_code else disp_name
+                label = f"{disp_name}（{raw_code}）" if (lang_code == "zh" and raw_code) else (f"{disp_name} ({raw_code})" if raw_code else disp_name)
                 if lang_code == "en":
                     btn_text = f"📦 {label} - Price: ${price:.2f} | Stock: {total_stock}"
                 else:
@@ -552,15 +604,17 @@ def perform_product_search(chat_id, user_id, query_text):
         )
 
 def get_select_amount_keyboard(user_id):
-    t = LANG[get_lang(user_id)]
+    lang_code = get_lang(user_id)
+    t = LANG[lang_code]
+    unit = "泰达币" if lang_code == "zh" else "USDT"
     markup = types.InlineKeyboardMarkup(row_width=3)
     markup.add(
-        types.InlineKeyboardButton("2.5 USDT", callback_data="amt_2.5"),
-        types.InlineKeyboardButton("5 USDT", callback_data="amt_5"),
-        types.InlineKeyboardButton("10 USDT", callback_data="amt_10"),
-        types.InlineKeyboardButton("20 USDT", callback_data="amt_20"),
-        types.InlineKeyboardButton("50 USDT", callback_data="amt_50"),
-        types.InlineKeyboardButton("100 USDT", callback_data="amt_100"),
+        types.InlineKeyboardButton(f"2.5 {unit}", callback_data="amt_2.5"),
+        types.InlineKeyboardButton(f"5 {unit}", callback_data="amt_5"),
+        types.InlineKeyboardButton(f"10 {unit}", callback_data="amt_10"),
+        types.InlineKeyboardButton(f"20 {unit}", callback_data="amt_20"),
+        types.InlineKeyboardButton(f"50 {unit}", callback_data="amt_50"),
+        types.InlineKeyboardButton(f"100 {unit}", callback_data="amt_100"),
         types.InlineKeyboardButton(t["other_amt"], callback_data="amt_other"),
         types.InlineKeyboardButton(t["cancel"], callback_data="dep_cancel")
     )
@@ -571,8 +625,8 @@ def get_payment_methods_keyboard(user_id):
     t = LANG[lang_code]
     markup = types.InlineKeyboardMarkup(row_width=1)
     markup.add(
-        types.InlineKeyboardButton("💵 USDT (TRC20) (Min $2.5)" if lang_code == "en" else "💵 USDT (TRC20) (最低 $2.5)", callback_data="order_usdt_trc20"),
-        types.InlineKeyboardButton("💵 USDT (BEP20) (Min $2.5)" if lang_code == "en" else "💵 USDT (BEP20) (最低 $2.5)", callback_data="order_usdt_bep20"),
+        types.InlineKeyboardButton("💵 泰达币 · TRC20（最低 $2.5）" if lang_code == "zh" else "💵 USDT (TRC20) (Min $2.5)", callback_data="order_usdt_trc20"),
+        types.InlineKeyboardButton("💵 泰达币 · BEP20（最低 $2.5）" if lang_code == "zh" else "💵 USDT (BEP20) (Min $2.5)", callback_data="order_usdt_bep20"),
         types.InlineKeyboardButton(t["cancel"], callback_data="dep_cancel")
     )
     return markup
@@ -580,7 +634,7 @@ def get_payment_methods_keyboard(user_id):
 def get_order_created_keyboard(net_code, order_id, user_id):
     t = LANG[get_lang(user_id)]
     lang_code = get_lang(user_id)
-    send_text = "📤 发送订单号 / 交易单号 (TxID)" if lang_code == "zh" else "📤 Send Order Id / TxID"
+    send_text = "📤 发送订单号 / 交易单号" if lang_code == "zh" else "📤 Send Order Id / TxID"
     markup = types.InlineKeyboardMarkup(row_width=1)
     markup.add(types.InlineKeyboardButton(send_text, callback_data=f"send_order_id_{order_id}"))
     markup.add(types.InlineKeyboardButton(t["back"], callback_data="dep_confirm"))
@@ -615,10 +669,10 @@ def get_products_categories_keyboard(user_id):
     markup = types.InlineKeyboardMarkup(row_width=2)
 
     cat_icons = {
-        "Countries": "📱 Telegram Accounts" if lang_code == "en" else "📱 电报账号",
-        "Google_Voice": "📞 Google Voice" if lang_code == "en" else "📞 谷歌 Voice",
-        "Gmail": "📧 Gmail Accounts" if lang_code == "en" else "📧 Gmail 邮箱",
-        "VPN": "🔒 VPN Services" if lang_code == "en" else "🔒 VPN 服务"
+        "Countries": "📱 通讯账号" if lang_code == "zh" else "📱 Telegram Accounts",
+        "Google_Voice": "📞 谷歌语音" if lang_code == "zh" else "📞 Google Voice",
+        "Gmail": "📧 邮箱账号" if lang_code == "zh" else "📧 Gmail Accounts",
+        "VPN": "🔒 加速服务" if lang_code == "zh" else "🔒 VPN Services"
     }
 
     for cat_key, cat_data in product_inventory.items():
@@ -640,7 +694,10 @@ def get_category_items_keyboard(cat_key, user_id):
         item_name = get_item_display_name(item_val, item_key, lang_code)
         price = item_val.get("price", 0.0)
         country_code = item_val.get("code")
-        display_name = f"{item_name} ({country_code})" if country_code else item_name
+        if country_code:
+            display_name = f"{item_name}（{country_code}）" if lang_code == "zh" else f"{item_name} ({country_code})"
+        else:
+            display_name = item_name
 
         zip_stock = sum(len(zf.get("extracted_files", [])) for zf in item_val.get("zip_files", []))
         total_stock = len(item_val.get("accounts", [])) + zip_stock
@@ -654,7 +711,7 @@ def get_category_items_keyboard(cat_key, user_id):
 def get_language_keyboard(user_id):
     lang_code = get_lang(user_id)
     t = LANG[lang_code]
-    btn_text = "🇨🇳 切换到中文 (Switch to Chinese)" if lang_code == "en" else "🇬🇧 Switch to English"
+    btn_text = "🇨🇳 切换到中文" if lang_code == "en" else "🇬🇧 切换至英文"
     markup = types.InlineKeyboardMarkup(row_width=1)
     markup.add(types.InlineKeyboardButton(btn_text, callback_data="lang_toggle"))
     markup.add(types.InlineKeyboardButton(t["main_menu"], callback_data="go_main_menu"))
@@ -779,8 +836,9 @@ def send_welcome(message):
     user_id = message.from_user.id
     user_states.pop(user_id, None)
     ensure_user_registered(user_id)
-    user_name = message.from_user.first_name or "User"
     lang_code = get_lang(user_id)
+    default_user_label = "用户" if lang_code == "zh" else "User"
+    user_name = message.from_user.first_name or default_user_label
     welcome_text = LANG[lang_code]["welcome"].format(user_name=user_name, support_user=support_admin_username)
     bot.send_message(message.chat.id, welcome_text, reply_markup=get_main_menu_keyboard(user_id))
 
@@ -848,7 +906,7 @@ def handle_all_messages(message):
             current_lang = user_languages.get(user_id, "en")
             if current_lang == "en":
                 user_languages[user_id] = "zh"
-                new_lang_name = "中文 (China)"
+                new_lang_name = "中文"
             else:
                 user_languages[user_id] = "en"
                 new_lang_name = "English"
@@ -876,8 +934,9 @@ def handle_all_messages(message):
             return
         elif is_account:
             user = message.from_user
-            username = f"@{user.username}" if user.username else "N/A"
-            name = user.first_name or "N/A"
+            na_label = "无" if lang_code == "zh" else "N/A"
+            username = f"@{user.username}" if user.username else na_label
+            name = user.first_name or na_label
             balance_val = user_balances.get(user_id, 0.00)
             purchased_total = len(user_purchases.get(user_id, []))
             account_text = t["account"].format(user_id=user.id, username=username, name=name, balance=balance_val, purchased_total=purchased_total)
@@ -968,12 +1027,12 @@ def handle_all_messages(message):
             vpn_key = f"VPN_{int(time.time())}"
 
             if "VPN" not in product_inventory:
-                product_inventory["VPN"] = {"type": "digital_goods", "names": {"en": "VPN Services", "zh": "VPN 服务"}, "items": {}}
+                product_inventory["VPN"] = {"type": "digital_goods", "names": {"en": "VPN Services", "zh": "加速服务"}, "items": {}}
 
             product_inventory["VPN"]["items"][vpn_key] = {
                 "price": vpn_price,
                 "duration": vpn_duration,
-                "names": {"en": f"{vpn_name} ({vpn_duration})", "zh": f"{vpn_name} ({vpn_duration})"},
+                "names": {"en": f"{vpn_name} ({vpn_duration})", "zh": f"{vpn_name}（{vpn_duration}）"},
                 "accounts": []
             }
             save_inventory()
@@ -1024,7 +1083,7 @@ def handle_all_messages(message):
             key = f"{cat}_{int(time.time())}"
 
             if cat not in product_inventory:
-                product_inventory[cat] = {"type": "digital_goods", "names": {"en": cat, "zh": cat}, "items": {}}
+                product_inventory[cat] = {"type": "digital_goods", "names": {"en": cat, "zh": DEFAULT_ZH_ITEM_NAMES.get(cat.lower(), "数字商品")}, "items": {}}
 
             product_inventory[cat]["items"][key] = {
                 "price": price,
@@ -1109,7 +1168,7 @@ def handle_all_messages(message):
         bot.send_message(message.chat.id, upd_bal_msg, reply_markup=get_user_detail_keyboard(target_uid, user_id))
         try:
             target_lang = get_lang(target_uid)
-            u_msg = f"💰 Your balance has been updated by Admin!\n\nNew Balance: ${new_bal:.2f}" if target_lang == "en" else f"💰 管理员已更新您的账户余额！\n\n新余额: ${new_bal:.2f}"
+            u_msg = f"💰 Your balance has been updated by Admin!\n\nNew Balance: ${new_bal:.2f}" if target_lang == "en" else f"💰 管理员已更新您的账户余额！\n\n新余额：${new_bal:.2f}"
             bot.send_message(target_uid, u_msg)
         except Exception:
             pass
@@ -1272,7 +1331,7 @@ def handle_all_messages(message):
 
     if state.startswith("waiting_for_txid_"):
         order_id = state.replace("waiting_for_txid_", "")
-        txid_input = text.strip() if text else f"Photo_Proof_{message.message_id}"
+        txid_input = text.strip() if text else f"图片凭证_{message.message_id}"
 
         if txid_input.lower() in used_txids:
             bot.send_message(message.chat.id, t["txid_used"], reply_markup=get_main_menu_keyboard(user_id))
@@ -1333,7 +1392,7 @@ def handle_all_messages(message):
             user_states.pop(user_id, None)
             process_product_purchase(message.chat.id, user_id, item_key, qty)
         except ValueError:
-            bot.send_message(message.chat.id, "❌ Invalid number! Please enter a valid integer (e.g., 2, 5):" if lang_code == "en" else "❌ 数字无效！请输入有效的整数（例如：2, 5）：")
+            bot.send_message(message.chat.id, "❌ Invalid number! Please enter a valid integer (e.g., 2, 5):" if lang_code == "en" else "❌ 数字无效！请输入有效的整数（例如：2、5）：")
         return
 
     if state == "waiting_for_custom_amount":
@@ -1341,14 +1400,14 @@ def handle_all_messages(message):
             custom_amount = float(text.strip())
             min_limit = 2.50
             if custom_amount < min_limit:
-                bot.send_message(message.chat.id, f"❌ Minimum deposit amount is ${min_limit:.2f}. Please enter again:" if lang_code == "en" else f"❌ 最低充值金额为 ${min_limit:.2f}。请重新输入：")
+                bot.send_message(message.chat.id, f"❌ Minimum deposit amount is ${min_limit:.2f}. Please enter again:" if lang_code == "en" else f"❌ 最低充值金额为 ${min_limit:.2f}，请重新输入：")
                 return
             user_amounts[user_id] = custom_amount
             user_states[user_id] = "waiting_for_payment_method"
-            payment_text = f"💰 Selected Amount: ${custom_amount:.2f}\n\nPlease select your preferred payment method:" if lang_code == "en" else f"💰 已选金额： ${custom_amount:.2f}\n\n请选择您的首选付款方式："
+            payment_text = f"💰 Selected Amount: ${custom_amount:.2f}\n\nPlease select your preferred payment method:" if lang_code == "en" else f"💰 已选金额：${custom_amount:.2f}\n\n请选择您的首选付款方式："
             bot.send_message(message.chat.id, payment_text, reply_markup=get_payment_methods_keyboard(user_id))
         except ValueError:
-            bot.send_message(message.chat.id, "❌ Invalid amount. Please enter a valid number (e.g., 5 or 10):" if lang_code == "en" else "❌ 金额无效。请输入有效数字（例如：5 或 10）：")
+            bot.send_message(message.chat.id, "❌ Invalid amount. Please enter a valid number (e.g., 5 or 10):" if lang_code == "en" else "❌ 金额无效，请输入有效数字（例如：5 或 10）：")
         return
 
     # 4. Direct Search Fallback (If user types +1, USA, etc. directly when idle)
@@ -1378,7 +1437,8 @@ def process_product_purchase(chat_id, user_id, item_key, qty):
     zip_total_files = sum(len(zf.get("extracted_files", [])) for zf in zip_list)
     total_stock = len(accounts_list) + zip_total_files
     if total_stock < qty:
-        bot.send_message(chat_id, f"{t['insufficient_stock']} {total_stock} items.", reply_markup=get_main_menu_keyboard(user_id))
+        unit_label = "件。" if lang_code == "zh" else " items."
+        bot.send_message(chat_id, f"{t['insufficient_stock']} {total_stock}{unit_label}", reply_markup=get_main_menu_keyboard(user_id))
         return
 
     total_price = round(price_per_unit * qty, 2)
@@ -1418,7 +1478,7 @@ def process_product_purchase(chat_id, user_id, item_key, qty):
                     zip_list.pop(0)
 
                 user_balances[user_id] = round(user_balances.get(user_id, 0.0) - price_per_unit, 2)
-                purchase_text = f"Bought {item_key} (ZIP file) for ${price_per_unit:.2f}"
+                purchase_text = f"已购买 {item_disp_name}（压缩包），金额 ${price_per_unit:.2f}" if lang_code == "zh" else f"Bought {item_key} (ZIP file) for ${price_per_unit:.2f}"
                 user_purchases.setdefault(user_id, []).append({"text": purchase_text, "timestamp": time.time()})
                 delivered_count += 1
 
@@ -1426,7 +1486,7 @@ def process_product_purchase(chat_id, user_id, item_key, qty):
                 if lang_code == "en":
                     caption_text = f"✅ Purchase Successful!\n\n📦 Item: {item_disp_name}\n📁 File: {file_short_name}\n🔐 2FA & ZIP Password: {tfa_code}\n💵 Paid: ${price_per_unit:.2f}\n\nRemaining Balance: ${user_balances[user_id]:.2f}"
                 else:
-                    caption_text = f"✅ 购买成功！\n\n📦 项目: {item_disp_name}\n📁 文件: {file_short_name}\n🔐 2FA & ZIP 密码: {tfa_code}\n💵 支付: ${price_per_unit:.2f}\n\n剩余余额: ${user_balances[user_id]:.2f}"
+                    caption_text = f"✅ 购买成功！\n\n📦 项目：{item_disp_name}\n📁 文件：{file_short_name}\n🔐 二次验证与压缩密码：{tfa_code}\n💵 支付：${price_per_unit:.2f}\n\n剩余余额：${user_balances[user_id]:.2f}"
 
                 bot.send_document(
                     chat_id,
@@ -1439,10 +1499,11 @@ def process_product_purchase(chat_id, user_id, item_key, qty):
                 user_balances[user_id] = round(user_balances.get(user_id, 0.0) - price_per_unit, 2)
                 delivered_count += 1
 
+                na_val = "无" if lang_code == "zh" else "N/A"
                 if "number" in purchased_item:
-                    acc_num = purchased_item.get("number", "N/A")
-                    acc_2fa = purchased_item.get("2fa", "N/A")
-                    purchase_text = f"Bought {item_key}: {acc_num} for ${price_per_unit:.2f}"
+                    acc_num = purchased_item.get("number", na_val)
+                    acc_2fa = purchased_item.get("2fa", na_val)
+                    purchase_text = f"已购买 {item_disp_name}：{acc_num}，金额 ${price_per_unit:.2f}" if lang_code == "zh" else f"Bought {item_key}: {acc_num} for ${price_per_unit:.2f}"
                     user_purchases.setdefault(user_id, []).append({"text": purchase_text, "timestamp": time.time()})
 
                     if lang_code == "en":
@@ -1457,19 +1518,20 @@ def process_product_purchase(chat_id, user_id, item_key, qty):
                     else:
                         success_text = (
                             f"✅ **购买成功！**\n\n"
-                            f"📦 国家: `{item_disp_name}`\n"
-                            f"📱 电报号码: `{acc_num}`\n"
-                            f"🔐 2FA 验证码: `{acc_2fa}`\n"
-                            f"💵 支付: `${price_per_unit:.2f}`\n\n"
-                            f"剩余余额: `${user_balances[user_id]:.2f}`"
+                            f"📦 国家：`{item_disp_name}`\n"
+                            f"📱 号码：`{acc_num}`\n"
+                            f"🔐 二次验证码：`{acc_2fa}`\n"
+                            f"💵 支付：`${price_per_unit:.2f}`\n\n"
+                            f"剩余余额：`${user_balances[user_id]:.2f}`"
                         )
                 else:
-                    acc_info = purchased_item.get("info", "N/A")
-                    acc_pass = purchased_item.get("password", "N/A")
+                    acc_info = purchased_item.get("info", na_val)
+                    acc_pass = purchased_item.get("password", na_val)
                     acc_rec = purchased_item.get("recovery", "")
-                    rec_text = f"\n🛡️ Recovery: `{acc_rec}`" if acc_rec and acc_rec != "N/A" else ""
+                    rec_label = "辅助邮箱/安全信息" if lang_code == "zh" else "Recovery"
+                    rec_text = f"\n🛡️ {rec_label}：`{acc_rec}`" if acc_rec and acc_rec != "N/A" and acc_rec != "无" else ""
 
-                    purchase_text = f"Bought {item_key}: {acc_info} for ${price_per_unit:.2f}"
+                    purchase_text = f"已购买 {item_disp_name}：{acc_info}，金额 ${price_per_unit:.2f}" if lang_code == "zh" else f"Bought {item_key}: {acc_info} for ${price_per_unit:.2f}"
                     user_purchases.setdefault(user_id, []).append({"text": purchase_text, "timestamp": time.time()})
 
                     if lang_code == "en":
@@ -1484,16 +1546,16 @@ def process_product_purchase(chat_id, user_id, item_key, qty):
                     else:
                         success_text = (
                             f"✅ **购买成功！**\n\n"
-                            f"📦 产品: `{item_disp_name}`\n"
-                            f"📧 用户名/邮箱: `{acc_info}`\n"
-                            f"🔑 密码: `{acc_pass}`{rec_text}\n"
-                            f"💵 支付: `${price_per_unit:.2f}`\n\n"
-                            f"剩余余额: `${user_balances[user_id]:.2f}`"
+                            f"📦 产品：`{item_disp_name}`\n"
+                            f"📧 账号/邮箱：`{acc_info}`\n"
+                            f"🔑 密码：`{acc_pass}`{rec_text}\n"
+                            f"💵 支付：`${price_per_unit:.2f}`\n\n"
+                            f"剩余余额：`${user_balances[user_id]:.2f}`"
                         )
                 bot.send_message(chat_id, success_text, parse_mode="Markdown")
         except Exception as e:
             print(f"Error in delivering product: {e}")
-            bot.send_message(chat_id, f"❌ Error delivering item: {str(e)}" if lang_code == "en" else f"❌ 发货出错: {str(e)}")
+            bot.send_message(chat_id, f"❌ Error delivering item: {str(e)}" if lang_code == "en" else "❌ 发货出错，请联系客服处理。")
             break
 
     if delivered_count > 0:
@@ -1775,8 +1837,10 @@ def handle_inline_clicks(call):
                 new_bal = round(old_bal + amount, 2)
                 user_balances[target_uid] = new_bal
 
+                target_lang = get_lang(target_uid)
+                dep_hist_text = f"充值 ${amount:.2f}（单号：{order_id}）" if target_lang == "zh" else f"Deposited ${amount:.2f} (Order: {order_id})"
                 user_deposits.setdefault(target_uid, []).append({
-                    "text": f"Deposited ${amount:.2f} (Order: {order_id})",
+                    "text": dep_hist_text,
                     "timestamp": time.time()
                 })
                 save_user_data(target_uid)
@@ -1787,7 +1851,6 @@ def handle_inline_clicks(call):
                 except Exception:
                     pass
                 try:
-                    target_lang = get_lang(target_uid)
                     u_acc_msg = f"✅ Your deposit has been accepted successfully!\n\n💰 ${amount:.2f} has been credited to your account." if target_lang == "en" else f"✅ 您的充值已被成功受理！\n\n💰 ${amount:.2f} 已存入您的账户。"
                     bot.send_message(target_uid, u_acc_msg)
                 except Exception:
@@ -1805,7 +1868,7 @@ def handle_inline_clicks(call):
                     pass
                 try:
                     target_lang = get_lang(target_uid)
-                    u_rej_msg = f"❌ Sorry, your deposit request has been rejected by admin.\nOrder ID: {order_id}" if target_lang == "en" else f"❌ 很抱歉，您的充值请求已被管理员拒绝。\n订单号: {order_id}"
+                    u_rej_msg = f"❌ Sorry, your deposit request has been rejected by admin.\nOrder ID: {order_id}" if target_lang == "en" else f"❌ 很抱歉，您的充值请求已被管理员拒绝。\n订单号：{order_id}"
                     bot.send_message(target_uid, u_rej_msg)
                 except Exception:
                     pass
@@ -1816,12 +1879,12 @@ def handle_inline_clicks(call):
     if call.data.startswith("send_order_id_"):
         order_id = call.data.replace("send_order_id_", "")
         user_states[user_id] = f"waiting_for_txid_{order_id}"
-        bot.answer_callback_query(call.id, "Send Order ID / TxID")
+        bot.answer_callback_query(call.id, "请发送交易单号" if lang_code == "zh" else "Send Order ID / TxID")
 
         if lang_code == "en":
             prompt_text = f"📤 Please send your payment Transaction ID (TxID) or Proof:\n\nOrder ID: {order_id}"
         else:
-            prompt_text = f"📤 请发送您的付款交易单号 (TxID) 或凭证截图：\n\n订单号: {order_id}"
+            prompt_text = f"📤 请发送您的付款交易单号或凭证截图：\n\n订单号：{order_id}"
         try:
             bot.edit_message_text(prompt_text, call.message.chat.id, call.message.message_id)
         except Exception:
@@ -1985,16 +2048,17 @@ def handle_inline_clicks(call):
         except Exception:
             pass
         try:
-            bot.send_message(call.message.chat.id, "👇 Menu updated:" if lang_code == "en" else "👇 菜单已更新：", reply_markup=get_main_menu_keyboard(user_id))
+            bot.send_message(call.message.chat.id, "👇 菜单已更新：" if lang_code == "zh" else "👇 Menu updated:", reply_markup=get_main_menu_keyboard(user_id))
         except Exception:
             pass
         return
 
     if call.data == "back_to_account":
-        bot.answer_callback_query(call.id, "Account Menu")
+        bot.answer_callback_query(call.id, "用户中心" if lang_code == "zh" else "Account Menu")
         user = call.from_user
-        username = f"@{user.username}" if user.username else "N/A"
-        name = user.first_name or "N/A"
+        na_label = "无" if lang_code == "zh" else "N/A"
+        username = f"@{user.username}" if user.username else na_label
+        name = user.first_name or na_label
         balance_val = user_balances.get(user_id, 0.00)
         purchased_total = len(user_purchases.get(user_id, []))
         account_text = t["account"].format(user_id=user.id, username=username, name=name, balance=balance_val, purchased_total=purchased_total)
@@ -2007,8 +2071,8 @@ def handle_inline_clicks(call):
     if call.data.startswith("qty_other_"):
         item_key = call.data.replace("qty_other_", "")
         user_states[user_id] = f"waiting_for_custom_qty_{item_key}"
-        bot.answer_callback_query(call.id, "Enter custom quantity" if lang_code == "en" else "输入自定义数量")
-        bot.send_message(call.message.chat.id, "🔢 Please enter the quantity you want to buy (e.g., 4, 15):" if lang_code == "en" else "🔢 请输入您要购买的数量（例如：4, 15）：")
+        bot.answer_callback_query(call.id, "输入自定义数量" if lang_code == "zh" else "Enter custom quantity")
+        bot.send_message(call.message.chat.id, "🔢 请输入您要购买的数量（例如：4、15）：" if lang_code == "zh" else "🔢 Please enter the quantity you want to buy (e.g., 4, 15):")
         return
 
     if call.data.startswith("qty_"):
@@ -2016,7 +2080,7 @@ def handle_inline_clicks(call):
         last_underscore = remainder.rfind("_")
         item_key = remainder[:last_underscore]
         qty = int(remainder[last_underscore + 1:])
-        bot.answer_callback_query(call.id, f"Selected {qty} qty" if lang_code == "en" else f"已选择 {qty} 个")
+        bot.answer_callback_query(call.id, f"已选择 {qty} 个" if lang_code == "zh" else f"Selected {qty} qty")
         try:
             bot.delete_message(call.message.chat.id, call.message.message_id)
         except Exception:
@@ -2031,9 +2095,9 @@ def handle_inline_clicks(call):
         bot.answer_callback_query(call.id, cat_name)
         try:
             category_text = (
+                f"📁 分类：{cat_name}\n\n请在下方选择要购买的项目："
+                if lang_code == "zh" else
                 f"📁 Category: {cat_name}\n\nSelect an item below to buy:"
-                if lang_code == "en" else
-                f"📁 分类: {cat_name}\n\n请在下方选择要购买的项目："
             )
             bot.edit_message_text(category_text, call.message.chat.id, call.message.message_id, reply_markup=get_category_items_keyboard(cat_key, user_id))
         except Exception:
@@ -2050,13 +2114,13 @@ def handle_inline_clicks(call):
         bot.answer_callback_query(call.id, item_disp_name)
 
         price = target_item.get("price", 1.00)
-        duration = f" ({target_item.get('duration')})" if target_item.get('duration') else ""
+        duration = get_duration_display(target_item, lang_code)
 
         zip_stock = sum(len(zf.get("extracted_files", [])) for zf in target_item.get("zip_files", []))
         stock_count = len(target_item.get("accounts", [])) + zip_stock
 
         markup = types.InlineKeyboardMarkup(row_width=1)
-        cart_sel_text = "🛒 Select Quantity" if lang_code == "en" else "🛒 选择数量"
+        cart_sel_text = "🛒 选择数量" if lang_code == "zh" else "🛒 Select Quantity"
         markup.add(
             types.InlineKeyboardButton(cart_sel_text, callback_data=f"buy_confirm_{item_key}"),
             types.InlineKeyboardButton(t["back"], callback_data=f"cat_{cat_key}")
@@ -2065,7 +2129,7 @@ def handle_inline_clicks(call):
             if lang_code == "en":
                 item_detail_text = f"📦 Product: {item_disp_name}{duration}\n\n💰 Price: ${price:.2f}\n📦 Available {t['stock']}: {stock_count} items\n\nClick below to proceed to quantity selection:"
             else:
-                item_detail_text = f"📦 产品: {item_disp_name}{duration}\n\n💰 价格: ${price:.2f}\n📦 可用{t['stock']}: {stock_count} 件\n\n点击下方继续选择数量："
+                item_detail_text = f"📦 产品：{item_disp_name}{duration}\n\n💰 价格：${price:.2f}\n📦 可用{t['stock']}：{stock_count} 件\n\n点击下方继续选择数量："
             bot.edit_message_text(item_detail_text, call.message.chat.id, call.message.message_id, reply_markup=markup)
         except Exception:
             pass
@@ -2082,9 +2146,9 @@ def handle_inline_clicks(call):
         bot.answer_callback_query(call.id, item_disp_name)
         try:
             proto_qty_text = (
-                f"🔢 Select Quantity for {item_disp_name}:\n\nChoose how many items you want to buy:"
-                if lang_code == "en" else
                 f"🔢 选择 {item_disp_name} 的数量：\n\n请选择您要购买的数量："
+                if lang_code == "zh" else
+                f"🔢 Select Quantity for {item_disp_name}:\n\nChoose how many items you want to buy:"
             )
             bot.edit_message_text(proto_qty_text, call.message.chat.id, call.message.message_id, reply_markup=get_quantity_keyboard(item_key, user_id))
         except Exception:
@@ -2252,7 +2316,7 @@ def handle_inline_clicks(call):
 
     if call.data in ["btn_deposit_open", "dep_confirm", "▲ Deposit"]:
         try:
-            bot.answer_callback_query(call.id, "Loading..." if lang_code == "en" else "加载中...")
+            bot.answer_callback_query(call.id, "加载中..." if lang_code == "zh" else "Loading...")
             bot.edit_message_text(t["deposit"], call.message.chat.id, call.message.message_id, reply_markup=get_select_amount_keyboard(user_id))
         except Exception:
             bot.send_message(call.message.chat.id, t["deposit"], reply_markup=get_select_amount_keyboard(user_id))
@@ -2261,15 +2325,15 @@ def handle_inline_clicks(call):
     elif call.data.startswith("amt_"):
         if call.data == "amt_other":
             user_states[user_id] = "waiting_for_custom_amount"
-            bot.answer_callback_query(call.id, "Enter custom amount" if lang_code == "en" else "输入自定义金额")
+            bot.answer_callback_query(call.id, "输入自定义金额" if lang_code == "zh" else "Enter custom amount")
             bot.send_message(call.message.chat.id, t["deposit_select_amt"])
         else:
             try:
                 selected_val = float(call.data.split("_")[1])
                 user_amounts[user_id] = selected_val
                 user_states[user_id] = "waiting_for_payment_method"
-                payment_text = f"💰 Selected Amount: ${selected_val:.2f}\n\nPlease select your preferred payment method:" if lang_code == "en" else f"💰 已选金额： ${selected_val:.2f}\n\n请选择您的首选付款方式："
-                bot.answer_callback_query(call.id, f"Selected ${selected_val:.2f}" if lang_code == "en" else f"已选择 ${selected_val:.2f}")
+                payment_text = f"💰 Selected Amount: ${selected_val:.2f}\n\nPlease select your preferred payment method:" if lang_code == "en" else f"💰 已选金额：${selected_val:.2f}\n\n请选择您的首选付款方式："
+                bot.answer_callback_query(call.id, f"已选择 ${selected_val:.2f}" if lang_code == "zh" else f"Selected ${selected_val:.2f}")
                 bot.edit_message_text(payment_text, call.message.chat.id, call.message.message_id, reply_markup=get_payment_methods_keyboard(user_id))
             except Exception:
                 pass
@@ -2281,27 +2345,27 @@ def handle_inline_clicks(call):
             bot.answer_callback_query(call.id, t["min_network"], show_alert=True)
             return
         order_id = f"ORD-{random.randint(100000, 999999)}"
-        current_time = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        current_time = datetime.now(timezone.utc).strftime("%Y年%m月%d日 %H:%M 世界协调时" if lang_code == "zh" else "%Y-%m-%d %H:%M UTC")
 
         if call.data == "order_usdt_trc20":
             calculated_val = current_amount * (10.016 / 10.0)
-            send_val = f"{calculated_val:.3f} USDT"
+            send_val = f"{calculated_val:.3f} 泰达币" if lang_code == "zh" else f"{calculated_val:.3f} USDT"
             credit_val = f"${current_amount:.2f}"
-            currency_type = "USDT · TRC20"
+            currency_type = "泰达币 · TRC20" if lang_code == "zh" else "USDT · TRC20"
             wallet_address = "TPgp911fhwLoK2cKHMvV5oRzFX5hc9NCY8"
-            network_name = "Tron (TRC20)"
+            network_name = "波场网络 (TRC20)" if lang_code == "zh" else "Tron (TRC20)"
             net_code = "tron"
         else:
             calculated_val = current_amount * (10.076 / 10.0)
-            send_val = f"{calculated_val:.3f} USDT"
+            send_val = f"{calculated_val:.3f} 泰达币" if lang_code == "zh" else f"{calculated_val:.3f} USDT"
             credit_val = f"${current_amount:.2f}"
-            currency_type = "USDT · BEP20"
+            currency_type = "泰达币 · BEP20" if lang_code == "zh" else "USDT · BEP20"
             wallet_address = "0x6ea90338aa1f55b4cbd6326c781549df59e416d7"
-            network_name = "BNB Smart Chain (BEP20)"
+            network_name = "币安智能链 (BEP20)" if lang_code == "zh" else "BNB Smart Chain (BEP20)"
             net_code = "bsc"
 
         temp_admin_data[f"order_temp_{user_id}"] = {"order_id": order_id, "method": currency_type}
-        deposit_text = f"Deposited ${current_amount:.2f} (Order: {order_id})"
+        deposit_text = f"充值 ${current_amount:.2f}（单号：{order_id}）" if lang_code == "zh" else f"Deposited ${current_amount:.2f} (Order: {order_id})"
         user_deposits.setdefault(user_id, []).append({"text": deposit_text, "timestamp": time.time()})
         save_user_data(user_id)
 
@@ -2331,11 +2395,11 @@ def handle_inline_clicks(call):
                 f"  充值地址 ·  `{wallet_address}`\n"
                 f"  有效期   ·  {current_time}\n"
                 f"──────────────────────\n"
-                f"请准确发送 `{send_val}`（包含所有小数）。此金额根据下单时的币安价格换算，带有独特的尾数识别；到账后将为您的账户充值 `${current_amount:.2f}`。\n"
-                f"请仅通过 {network_name} 网络发送相应的资产/代币。\n"
+                f"请准确发送 `{send_val}`（包含所有小数）。此金额根据下单时的行情换算，带有独特的尾数识别；到账后将为您的账户充值 `${current_amount:.2f}`。\n"
+                f"请仅通过 {network_name} 发送相应的资产或代币。\n"
                 f"管理员验证后将自动为您的账户充值余额。"
             )
-        bot.answer_callback_query(call.id, "Order Generated!" if lang_code == "en" else "订单已生成！")
+        bot.answer_callback_query(call.id, "订单已生成！" if lang_code == "zh" else "Order Generated!")
         try:
             bot.edit_message_text(order_text, call.message.chat.id, call.message.message_id, reply_markup=get_order_created_keyboard(net_code, order_id, user_id), parse_mode="Markdown")
         except Exception:
@@ -2343,7 +2407,7 @@ def handle_inline_clicks(call):
         return
 
     elif call.data == "back_to_products_menu":
-        bot.answer_callback_query(call.id, "Buy Now Menu")
+        bot.answer_callback_query(call.id, "立即购买" if lang_code == "zh" else "Buy Now Menu")
         try:
             bot.edit_message_text(t["products"], call.message.chat.id, call.message.message_id, reply_markup=get_products_categories_keyboard(user_id))
         except Exception:
@@ -2351,7 +2415,7 @@ def handle_inline_clicks(call):
         return
 
     elif call.data in ["go_main_menu", "dep_cancel"]:
-        bot.answer_callback_query(call.id, "MainMenu")
+        bot.answer_callback_query(call.id, "主菜单" if lang_code == "zh" else "MainMenu")
         user_states.pop(user_id, None)
         try:
             bot.delete_message(call.message.chat.id, call.message.message_id)
