@@ -57,6 +57,24 @@ def webhook():
     return '', 403
 # --------------------------------------------------------------------------
 
+DEFAULT_COUNTRY_NAMES = {
+    "Bangladesh": {"en": "Bangladesh", "zh": "孟加拉国"},
+    "Canada": {"en": "Canada", "zh": "加拿大"},
+    "USA": {"en": "USA", "zh": "美国"},
+    "United States": {"en": "United States", "zh": "美国"},
+    "UK": {"en": "UK", "zh": "英国"},
+    "United Kingdom": {"en": "United Kingdom", "zh": "英国"},
+    "India": {"en": "India", "zh": "印度"},
+    "Vietnam": {"en": "Vietnam", "zh": "越南"},
+    "Thailand": {"en": "Thailand", "zh": "泰国"},
+    "Indonesia": {"en": "Indonesia", "zh": "印度尼西亚"},
+    "Malaysia": {"en": "Malaysia", "zh": "马来西亚"},
+    "Philippines": {"en": "Philippines", "zh": "菲律宾"},
+    "Russia": {"en": "Russia", "zh": "俄罗斯"},
+    "Germany": {"en": "Germany", "zh": "德国"},
+    "France": {"en": "France", "zh": "法国"},
+}
+
 # Database Setup with Categories (Fallback if Firebase is empty)
 DEFAULT_DATABASE = {
     "support_admin": "@LSY0088",
@@ -110,6 +128,14 @@ DEFAULT_DATABASE = {
 }
 
 product_inventory = DEFAULT_DATABASE["product_inventory"]
+
+def get_item_display_name(item_val, item_key, lang_code="en"):
+    if not isinstance(item_val, dict):
+        return item_key
+    names = item_val.get("names") or {}
+    if lang_code == "zh":
+        return names.get("zh") or names.get("en") or item_key
+    return names.get("en") or names.get("zh") or item_key
 
 # ----------------- FIREBASE HELPER FUNCTIONS -----------------
 def fb_get(path):
@@ -167,14 +193,36 @@ def load_data_from_firebase():
 
     inv = fb_get("product_inventory")
     if inv and isinstance(inv, dict):
+        inventory_updated = False
         for cat_key, cat_val in inv.items():
             if isinstance(cat_val, dict):
                 if "items" not in cat_val or cat_val["items"] is None:
                     cat_val["items"] = {}
                 for item_key, item_val in cat_val["items"].items():
+                    if not isinstance(item_val, dict):
+                        continue
                     if "accounts" not in item_val or item_val["accounts"] is None:
                         item_val["accounts"] = []
                     if cat_key == "Countries":
+                        names_obj = item_val.get("names")
+                        if not isinstance(names_obj, dict):
+                            names_obj = {}
+                            item_val["names"] = names_obj
+                        if item_key in DEFAULT_COUNTRY_NAMES:
+                            if not names_obj.get("en"):
+                                names_obj["en"] = DEFAULT_COUNTRY_NAMES[item_key]["en"]
+                                inventory_updated = True
+                            if not names_obj.get("zh"):
+                                names_obj["zh"] = DEFAULT_COUNTRY_NAMES[item_key]["zh"]
+                                inventory_updated = True
+                        else:
+                            if not names_obj.get("en"):
+                                names_obj["en"] = item_key
+                                inventory_updated = True
+                            if not names_obj.get("zh"):
+                                names_obj["zh"] = names_obj.get("en", item_key)
+                                inventory_updated = True
+
                         if "zip_files" not in item_val or item_val["zip_files"] is None:
                             item_val["zip_files"] = []
                         else:
@@ -182,6 +230,8 @@ def load_data_from_firebase():
                                 if "extracted_files" not in zf or zf["extracted_files"] is None:
                                     zf["extracted_files"] = []
         product_inventory = inv
+        if inventory_updated:
+            fb_put("product_inventory", product_inventory)
 
     sup = fb_get("support_admin_username")
     if sup:
@@ -428,7 +478,7 @@ def get_products_categories_keyboard(user_id):
     }
 
     for cat_key, cat_data in product_inventory.items():
-        c_name = cat_data.get("names", {}).get(lang_code, cat_key)
+        c_name = get_item_display_name(cat_data, cat_key, lang_code)
         display_name = cat_icons.get(cat_key, c_name)
         markup.add(types.InlineKeyboardButton(display_name, callback_data=f"cat_{cat_key}"))
 
@@ -443,7 +493,7 @@ def get_category_items_keyboard(cat_key, user_id):
     items = cat_data.get("items", {})
 
     for item_key, item_val in items.items():
-        item_name = item_val.get("names", {}).get(lang_code, item_key)
+        item_name = get_item_display_name(item_val, item_key, lang_code)
         price = item_val.get("price", 0.0)
         country_code = item_val.get("code")
         display_name = f"{item_name} ({country_code})" if country_code else item_name
@@ -702,16 +752,18 @@ def handle_document_uploads(message):
         downloaded_file = bot.download_file(file_info.file_path)
 
         if "Countries" in product_inventory and country_name in product_inventory["Countries"]["items"]:
+            country_obj = product_inventory["Countries"]["items"][country_name]
+            country_disp = get_item_display_name(country_obj, country_name, lang_code)
             temp_admin_data[f"zip_bytes_{user_id}"] = downloaded_file
             user_states[user_id] = "waiting_for_zip_2fa"
             if lang_code == "en":
                 response_msg = (
-                    f"✅ ZIP File uploaded successfully for Telegram Country: {country_name}!\n\n"
+                    f"✅ ZIP File uploaded successfully for Telegram Country: {country_disp}!\n\n"
                     f"🔐 Now, please send the Password / 2FA Code for this ZIP file so it can be verified and read properly:"
                 )
             else:
                 response_msg = (
-                    f"✅ 电报国家 {country_name} 的 ZIP 文件上传成功！\n\n"
+                    f"✅ 电报国家 {country_disp} 的 ZIP 文件上传成功！\n\n"
                     f"🔐 现在，请发送此 ZIP 文件的密码 / 2FA 验证码以便正确验证和读取："
                 )
             bot.send_message(message.chat.id, response_msg)
@@ -1022,30 +1074,55 @@ def handle_all_messages(message):
         return
 
     if state == "waiting_for_new_country" and is_admin(user_id):
-        c_name = text.strip().capitalize()
-        if "Countries" in product_inventory and c_name not in product_inventory["Countries"]["items"]:
-            temp_admin_data[user_id] = c_name
-            user_states[user_id] = "waiting_for_country_code"
-            bot.send_message(message.chat.id, f"📱 Now enter country phone code for Telegram {c_name} (e.g., +880):" if lang_code == "en" else f"📱 现在为电报国家 {c_name} 输入电话区号（例如：+880）：")
+        raw_input = text.strip()
+        if "|" in raw_input:
+            en_part, zh_part = [p.strip() for p in raw_input.split("|", 1)]
         else:
-            bot.send_message(message.chat.id, f"⚠️ Telegram country {c_name} already exists." if lang_code == "en" else f"⚠️ 电报国家 {c_name} 已存在。")
+            en_part = raw_input.capitalize()
+            zh_part = raw_input
+
+        c_key = en_part
+        proto_items = product_inventory.setdefault("Countries", {"type": "countries", "items": {}}).setdefault("items", {})
+        if c_key not in proto_items:
+            temp_admin_data[user_id] = {"key": c_key, "en": en_part, "zh": zh_part}
+            user_states[user_id] = "waiting_for_country_code"
+            bot.send_message(
+                message.chat.id,
+                f"📱 Now enter country phone code for Telegram {en_part} (e.g., +880):" if lang_code == "en"
+                else f"📱 现在为电报国家 {zh_part} 输入电话区号（例如：+880）："
+            )
+        else:
+            bot.send_message(
+                message.chat.id,
+                f"⚠️ Telegram country {en_part} already exists." if lang_code == "en"
+                else f"⚠️ 电报国家 {zh_part} 已存在。"
+            )
             user_states.pop(user_id, None)
         return
 
     if state == "waiting_for_country_code" and is_admin(user_id):
         c_code = text.strip()
-        c_name = temp_admin_data.get(user_id)
-        if c_name:
-            product_inventory.setdefault("Countries", {"type": "countries", "items": {}})["items"][c_name] = {
+        c_info = temp_admin_data.get(user_id)
+        if isinstance(c_info, dict):
+            c_key = c_info["key"]
+            en_name = c_info["en"]
+            zh_name = c_info["zh"]
+            product_inventory.setdefault("Countries", {"type": "countries", "items": {}})["items"][c_key] = {
                 "code": c_code,
                 "price": 1.00,
-                "names": {"en": c_name, "zh": c_name},
+                "names": {"en": en_name, "zh": zh_name},
                 "accounts": [],
                 "zip_files": []
             }
             save_inventory()
-            bot.send_message(message.chat.id, f"✅ Telegram Country {c_name} ({c_code}) added successfully!" if lang_code == "en" else f"✅ 电报国家 {c_name} ({c_code}) 添加成功！", reply_markup=get_admin_panel_keyboard(user_id))
+            bot.send_message(
+                message.chat.id,
+                f"✅ Telegram Country {en_name} ({c_code}) added successfully!" if lang_code == "en"
+                else f"✅ 电报国家 {zh_name} ({c_code}) 添加成功！",
+                reply_markup=get_admin_panel_keyboard(user_id)
+            )
         user_states.pop(user_id, None)
+        temp_admin_data.pop(user_id, None)
         return
 
     if state.startswith("waiting_for_edit_price_") and is_admin(user_id):
@@ -1053,9 +1130,16 @@ def handle_all_messages(message):
         try:
             new_price = float(text.strip())
             if "Countries" in product_inventory and country_name in product_inventory["Countries"]["items"]:
-                product_inventory["Countries"]["items"][country_name]["price"] = new_price
+                c_obj = product_inventory["Countries"]["items"][country_name]
+                c_obj["price"] = new_price
+                c_disp = get_item_display_name(c_obj, country_name, lang_code)
                 save_inventory()
-                bot.send_message(message.chat.id, f"✅ Price for Telegram country {country_name} successfully updated to ${new_price:.2f}!" if lang_code == "en" else f"✅ 电报国家 {country_name} 的价格已成功更新为 ${new_price:.2f}！", reply_markup=get_admin_panel_keyboard(user_id))
+                bot.send_message(
+                    message.chat.id,
+                    f"✅ Price for Telegram country {c_disp} successfully updated to ${new_price:.2f}!" if lang_code == "en"
+                    else f"✅ 电报国家 {c_disp} 的价格已成功更新为 ${new_price:.2f}！",
+                    reply_markup=get_admin_panel_keyboard(user_id)
+                )
             else:
                 bot.send_message(message.chat.id, "❌ Country not found." if lang_code == "en" else "❌ 未找到该国家。")
         except ValueError:
@@ -1065,17 +1149,37 @@ def handle_all_messages(message):
 
     if state.startswith("waiting_for_rename_country_") and is_admin(user_id):
         old_country = state.replace("waiting_for_rename_country_", "")
-        new_country = text.strip().capitalize()
+        raw_input = text.strip()
+        if "|" in raw_input:
+            en_part, zh_part = [p.strip() for p in raw_input.split("|", 1)]
+        else:
+            en_part = raw_input.capitalize()
+            zh_part = raw_input
+
         proto_items = product_inventory.get("Countries", {}).get("items", {})
-        if new_country in proto_items:
-            bot.send_message(message.chat.id, f"⚠️ Country {new_country} already exists!" if lang_code == "en" else f"⚠️ 国家 {new_country} 已存在！")
-        elif old_country in proto_items:
-            proto_items[new_country] = proto_items.pop(old_country)
-            if "names" in proto_items[new_country]:
-                proto_items[new_country]["names"]["en"] = new_country
-                proto_items[new_country]["names"]["zh"] = new_country
-            save_inventory()
-            bot.send_message(message.chat.id, f"✅ Successfully renamed country {old_country} to {new_country}!" if lang_code == "en" else f"✅ 成功将国家 {old_country} 重命名为 {new_country}！", reply_markup=get_admin_panel_keyboard(user_id))
+        if old_country in proto_items:
+            old_obj = proto_items[old_country]
+            old_disp = get_item_display_name(old_obj, old_country, lang_code)
+            if en_part != old_country and en_part in proto_items:
+                bot.send_message(
+                    message.chat.id,
+                    f"⚠️ Country {en_part} already exists!" if lang_code == "en"
+                    else f"⚠️ 国家 {zh_part} 已存在！"
+                )
+            else:
+                if en_part != old_country:
+                    proto_items[en_part] = proto_items.pop(old_country)
+                proto_items[en_part].setdefault("names", {})
+                proto_items[en_part]["names"]["en"] = en_part
+                proto_items[en_part]["names"]["zh"] = zh_part
+                save_inventory()
+                new_disp = get_item_display_name(proto_items[en_part], en_part, lang_code)
+                bot.send_message(
+                    message.chat.id,
+                    f"✅ Successfully renamed country {old_disp} to {new_disp}!" if lang_code == "en"
+                    else f"✅ 成功将国家 {old_disp} 重命名为 {new_disp}！",
+                    reply_markup=get_admin_panel_keyboard(user_id)
+                )
         else:
             bot.send_message(message.chat.id, "❌ Country not found." if lang_code == "en" else "❌ 未找到该国家。")
         user_states.pop(user_id, None)
@@ -1105,6 +1209,8 @@ def handle_all_messages(message):
         country_name = temp_admin_data.get(user_id)
         raw_zip_bytes = temp_admin_data.get(f"zip_bytes_{user_id}")
         if country_name and raw_zip_bytes and tfa_code:
+            c_obj = product_inventory["Countries"]["items"].get(country_name, {})
+            c_disp = get_item_display_name(c_obj, country_name, lang_code)
             zip_bytes = io.BytesIO(raw_zip_bytes)
             try:
                 with pyzipper.AESZipFile(zip_bytes, 'r') as zf:
@@ -1122,9 +1228,9 @@ def handle_all_messages(message):
                         saved = save_inventory()
                         if saved:
                             suc_z = (
-                                f"✅ Successfully added & saved ZIP stock for Telegram country {country_name}!\n📁 Total valid files: {len(valid_files)}\n🔐 Password / 2FA: {tfa_code}"
+                                f"✅ Successfully added & saved ZIP stock for Telegram country {c_disp}!\n📁 Total valid files: {len(valid_files)}\n🔐 Password / 2FA: {tfa_code}"
                                 if lang_code == "en" else
-                                f"✅ 成功为电报国家 {country_name} 添加并保存 ZIP 库存！\n📁 有效文件总数: {len(valid_files)}\n🔐 密码 / 2FA: {tfa_code}"
+                                f"✅ 成功为电报国家 {c_disp} 添加并保存 ZIP 库存！\n📁 有效文件总数: {len(valid_files)}\n🔐 密码 / 2FA: {tfa_code}"
                             )
                             bot.send_message(message.chat.id, suc_z, reply_markup=get_admin_panel_keyboard(user_id))
                         else:
@@ -1233,6 +1339,7 @@ def process_product_purchase(chat_id, user_id, item_key, qty):
         bot.send_message(chat_id, "❌ Product not found." if lang_code == "en" else "❌ 未找到产品。")
         return
 
+    item_disp_name = get_item_display_name(target_item, item_key, lang_code)
     price_per_unit = target_item.get("price", 1.00)
     zip_list = target_item.get("zip_files", [])
     accounts_list = target_item.get("accounts", [])
@@ -1286,9 +1393,9 @@ def process_product_purchase(chat_id, user_id, item_key, qty):
 
                 file_short_name = os.path.basename(target_file_name)
                 if lang_code == "en":
-                    caption_text = f"✅ Purchase Successful!\n\n📦 Item: {item_key}\n📁 File: {file_short_name}\n🔐 2FA & ZIP Password: {tfa_code}\n💵 Paid: ${price_per_unit:.2f}\n\nRemaining Balance: ${user_balances[user_id]:.2f}"
+                    caption_text = f"✅ Purchase Successful!\n\n📦 Item: {item_disp_name}\n📁 File: {file_short_name}\n🔐 2FA & ZIP Password: {tfa_code}\n💵 Paid: ${price_per_unit:.2f}\n\nRemaining Balance: ${user_balances[user_id]:.2f}"
                 else:
-                    caption_text = f"✅ 购买成功！\n\n📦 项目: {item_key}\n📁 文件: {file_short_name}\n🔐 2FA & ZIP 密码: {tfa_code}\n💵 支付: ${price_per_unit:.2f}\n\n剩余余额: ${user_balances[user_id]:.2f}"
+                    caption_text = f"✅ 购买成功！\n\n📦 项目: {item_disp_name}\n📁 文件: {file_short_name}\n🔐 2FA & ZIP 密码: {tfa_code}\n💵 支付: ${price_per_unit:.2f}\n\n剩余余额: ${user_balances[user_id]:.2f}"
 
                 bot.send_document(
                     chat_id,
@@ -1310,7 +1417,7 @@ def process_product_purchase(chat_id, user_id, item_key, qty):
                     if lang_code == "en":
                         success_text = (
                             f"✅ **Purchase Successful!**\n\n"
-                            f"📦 Country: `{item_key}`\n"
+                            f"📦 Country: `{item_disp_name}`\n"
                             f"📱 Telegram Number: `{acc_num}`\n"
                             f"🔐 2FA Code: `{acc_2fa}`\n"
                             f"💵 Paid: `${price_per_unit:.2f}`\n\n"
@@ -1319,7 +1426,7 @@ def process_product_purchase(chat_id, user_id, item_key, qty):
                     else:
                         success_text = (
                             f"✅ **购买成功！**\n\n"
-                            f"📦 国家: `{item_key}`\n"
+                            f"📦 国家: `{item_disp_name}`\n"
                             f"📱 电报号码: `{acc_num}`\n"
                             f"🔐 2FA 验证码: `{acc_2fa}`\n"
                             f"💵 支付: `${price_per_unit:.2f}`\n\n"
@@ -1337,7 +1444,7 @@ def process_product_purchase(chat_id, user_id, item_key, qty):
                     if lang_code == "en":
                         success_text = (
                             f"✅ **Purchase Successful!**\n\n"
-                            f"📦 Product: `{item_key}`\n"
+                            f"📦 Product: `{item_disp_name}`\n"
                             f"📧 Username/Email: `{acc_info}`\n"
                             f"🔑 Password: `{acc_pass}`{rec_text}\n"
                             f"💵 Paid: `${price_per_unit:.2f}`\n\n"
@@ -1346,7 +1453,7 @@ def process_product_purchase(chat_id, user_id, item_key, qty):
                     else:
                         success_text = (
                             f"✅ **购买成功！**\n\n"
-                            f"📦 产品: `{item_key}`\n"
+                            f"📦 产品: `{item_disp_name}`\n"
                             f"📧 用户名/邮箱: `{acc_info}`\n"
                             f"🔑 密码: `{acc_pass}`{rec_text}\n"
                             f"💵 支付: `${price_per_unit:.2f}`\n\n"
@@ -1421,7 +1528,7 @@ def handle_inline_clicks(call):
         markup = types.InlineKeyboardMarkup(row_width=1)
         vpn_items = product_inventory.get("VPN", {}).get("items", {})
         for k, v in vpn_items.items():
-            name = v.get("names", {}).get(lang_code, k)
+            name = get_item_display_name(v, k, lang_code)
             price = v.get("price", 0.0)
             markup.add(types.InlineKeyboardButton(f"💵 {name} (${price:.2f}) - Edit Price" if lang_code == "en" else f"💵 {name} (${price:.2f}) - 修改价格", callback_data=f"vpn_edit_price_{k}"))
         markup.add(types.InlineKeyboardButton(t["back"], callback_data="admin_vpn_menu"))
@@ -1452,7 +1559,7 @@ def handle_inline_clicks(call):
         markup = types.InlineKeyboardMarkup(row_width=1)
         gmail_items = product_inventory.get("Gmail", {}).get("items", {})
         for k, v in gmail_items.items():
-            name = v.get("names", {}).get(lang_code, k)
+            name = get_item_display_name(v, k, lang_code)
             price = v.get("price", 0.0)
             markup.add(types.InlineKeyboardButton(f"💵 {name} (${price:.2f}) - Edit Price" if lang_code == "en" else f"💵 {name} (${price:.2f}) - 修改价格", callback_data=f"gmail_edit_price_{k}"))
         markup.add(types.InlineKeyboardButton(t["back"], callback_data="admin_gmail_gv_menu"))
@@ -1483,7 +1590,7 @@ def handle_inline_clicks(call):
         markup = types.InlineKeyboardMarkup(row_width=1)
         gv_items = product_inventory.get("Google_Voice", {}).get("items", {})
         for k, v in gv_items.items():
-            name = v.get("names", {}).get(lang_code, k)
+            name = get_item_display_name(v, k, lang_code)
             price = v.get("price", 0.0)
             markup.add(types.InlineKeyboardButton(f"💵 {name} (${price:.2f}) - Edit Price" if lang_code == "en" else f"💵 {name} (${price:.2f}) - 修改价格", callback_data=f"gv_edit_price_{k}"))
         markup.add(types.InlineKeyboardButton(t["back"], callback_data="admin_gmail_gv_menu"))
@@ -1526,7 +1633,7 @@ def handle_inline_clicks(call):
         markup = types.InlineKeyboardMarkup(row_width=1)
         vpn_items = product_inventory.get("VPN", {}).get("items", {})
         for k, v in vpn_items.items():
-            name = v.get("names", {}).get(lang_code, k)
+            name = get_item_display_name(v, k, lang_code)
             if lang_code == "en":
                 markup.add(
                     types.InlineKeyboardButton(f"➕ Add Stock: {name}", callback_data=f"vpn_add_stock_{k}"),
@@ -1593,7 +1700,7 @@ def handle_inline_clicks(call):
         for cat_k in ["Gmail", "Google_Voice"]:
             items = product_inventory.get(cat_k, {}).get("items", {})
             for k, v in items.items():
-                name = v.get("names", {}).get(lang_code, k)
+                name = get_item_display_name(v, k, lang_code)
                 if lang_code == "en":
                     markup.add(
                         types.InlineKeyboardButton(f"➕ Add Stock ({cat_k}): {name}", callback_data=f"gg_add_stock_{k}"),
@@ -1931,9 +2038,10 @@ def handle_inline_clicks(call):
 
     elif call.data.startswith("cat_"):
         cat_key = call.data.replace("cat_", "")
-        bot.answer_callback_query(call.id, cat_key)
+        cat_obj = product_inventory.get(cat_key, {})
+        cat_name = get_item_display_name(cat_obj, cat_key, lang_code)
+        bot.answer_callback_query(call.id, cat_name)
         try:
-            cat_name = product_inventory.get(cat_key, {}).get("names", {}).get(lang_code, cat_key)
             category_text = (
                 f"📁 Category: {cat_name}\n\nSelect an item below to buy:"
                 if lang_code == "en" else
@@ -1948,9 +2056,11 @@ def handle_inline_clicks(call):
         parts = call.data.replace("buy_item_", "").split("_", 1)
         cat_key = parts[0]
         item_key = parts[1]
-        bot.answer_callback_query(call.id, item_key)
 
         target_item = product_inventory.get(cat_key, {}).get("items", {}).get(item_key, {})
+        item_disp_name = get_item_display_name(target_item, item_key, lang_code)
+        bot.answer_callback_query(call.id, item_disp_name)
+
         price = target_item.get("price", 1.00)
         duration = f" ({target_item.get('duration')})" if target_item.get('duration') else ""
 
@@ -1965,9 +2075,9 @@ def handle_inline_clicks(call):
         )
         try:
             if lang_code == "en":
-                item_detail_text = f"📦 Product: {item_key}{duration}\n\n💰 Price: ${price:.2f}\n📦 Available {t['stock']}: {stock_count} items\n\nClick below to proceed to quantity selection:"
+                item_detail_text = f"📦 Product: {item_disp_name}{duration}\n\n💰 Price: ${price:.2f}\n📦 Available {t['stock']}: {stock_count} items\n\nClick below to proceed to quantity selection:"
             else:
-                item_detail_text = f"📦 产品: {item_key}{duration}\n\n💰 价格: ${price:.2f}\n📦 可用{t['stock']}: {stock_count} 件\n\n点击下方继续选择数量："
+                item_detail_text = f"📦 产品: {item_disp_name}{duration}\n\n💰 价格: ${price:.2f}\n📦 可用{t['stock']}: {stock_count} 件\n\n点击下方继续选择数量："
             bot.edit_message_text(item_detail_text, call.message.chat.id, call.message.message_id, reply_markup=markup)
         except Exception:
             pass
@@ -1975,12 +2085,18 @@ def handle_inline_clicks(call):
 
     elif call.data.startswith("buy_confirm_"):
         item_key = call.data.replace("buy_confirm_", "")
-        bot.answer_callback_query(call.id, item_key)
+        target_item = {}
+        for cat_v in product_inventory.values():
+            if found := cat_v.get("items", {}).get(item_key):
+                target_item = found
+                break
+        item_disp_name = get_item_display_name(target_item, item_key, lang_code)
+        bot.answer_callback_query(call.id, item_disp_name)
         try:
             proto_qty_text = (
-                f"🔢 Select Quantity for {item_key}:\n\nChoose how many items you want to buy:"
+                f"🔢 Select Quantity for {item_disp_name}:\n\nChoose how many items you want to buy:"
                 if lang_code == "en" else
-                f"🔢 选择 {item_key} 的数量：\n\n请选择您要购买的数量："
+                f"🔢 选择 {item_disp_name} 的数量：\n\n请选择您要购买的数量："
             )
             bot.edit_message_text(proto_qty_text, call.message.chat.id, call.message.message_id, reply_markup=get_quantity_keyboard(item_key, user_id))
         except Exception:
@@ -2005,8 +2121,12 @@ def handle_inline_clicks(call):
         user_states[user_id] = "waiting_for_new_country"
         bot.answer_callback_query(call.id, "Add Telegram Country")
         try:
-            add_c_p = "🌍 Enter new Telegram country name (e.g., Canada):" if lang_code == "en" else "🌍 输入新电报国家名称（例如：Canada）："
-            bot.edit_message_text(add_c_p, call.message.chat.id, call.message.message_id)
+            add_c_p = (
+                "🌍 Enter new Telegram country name:\n(You can use `English | 中文`, e.g. `Thailand | 泰国`)"
+                if lang_code == "en" else
+                "🌍 输入新电报国家名称：\n（可使用 `English | 中文` 格式，例如：`Thailand | 泰国`）"
+            )
+            bot.edit_message_text(add_c_p, call.message.chat.id, call.message.message_id, parse_mode="Markdown")
         except Exception:
             pass
         return
@@ -2017,16 +2137,17 @@ def handle_inline_clicks(call):
         markup = types.InlineKeyboardMarkup(row_width=1)
         proto_items = product_inventory.get("Countries", {}).get("items", {})
         if proto_items:
-            for c_name in proto_items.keys():
+            for c_key, c_val in proto_items.items():
+                c_disp = get_item_display_name(c_val, c_key, lang_code)
                 if lang_code == "en":
                     markup.add(
-                        types.InlineKeyboardButton(f"✏️ Rename: {c_name}", callback_data=f"admin_rename_country_{c_name}"),
-                        types.InlineKeyboardButton(f"❌ Delete: {c_name}", callback_data=f"admin_delete_country_{c_name}")
+                        types.InlineKeyboardButton(f"✏️ Rename: {c_disp}", callback_data=f"admin_rename_country_{c_key}"),
+                        types.InlineKeyboardButton(f"❌ Delete: {c_disp}", callback_data=f"admin_delete_country_{c_key}")
                     )
                 else:
                     markup.add(
-                        types.InlineKeyboardButton(f"✏️ 重命名: {c_name}", callback_data=f"admin_rename_country_{c_name}"),
-                        types.InlineKeyboardButton(f"❌ 删除: {c_name}", callback_data=f"admin_delete_country_{c_name}")
+                        types.InlineKeyboardButton(f"✏️ 重命名: {c_disp}", callback_data=f"admin_rename_country_{c_key}"),
+                        types.InlineKeyboardButton(f"❌ 删除: {c_disp}", callback_data=f"admin_delete_country_{c_key}")
                     )
         markup.add(types.InlineKeyboardButton(t["back"], callback_data="admin_telegram_accounts_menu"))
         bot.answer_callback_query(call.id, "Country Edit/Delete Menu")
@@ -2043,12 +2164,13 @@ def handle_inline_clicks(call):
         markup = types.InlineKeyboardMarkup(row_width=1)
         proto_items = product_inventory.get("Countries", {}).get("items", {})
         if proto_items:
-            for c_name, c_val in proto_items.items():
+            for c_key, c_val in proto_items.items():
+                c_disp = get_item_display_name(c_val, c_key, lang_code)
                 c_price = c_val.get("price", 1.00)
                 if lang_code == "en":
-                    markup.add(types.InlineKeyboardButton(f"💵 {c_name} (${c_price:.2f}) - Edit Price", callback_data=f"admin_edit_price_{c_name}"))
+                    markup.add(types.InlineKeyboardButton(f"💵 {c_disp} (${c_price:.2f}) - Edit Price", callback_data=f"admin_edit_price_{c_key}"))
                 else:
-                    markup.add(types.InlineKeyboardButton(f"💵 {c_name} (${c_price:.2f}) - 修改价格", callback_data=f"admin_edit_price_{c_name}"))
+                    markup.add(types.InlineKeyboardButton(f"💵 {c_disp} (${c_price:.2f}) - 修改价格", callback_data=f"admin_edit_price_{c_key}"))
         markup.add(types.InlineKeyboardButton(t["back"], callback_data="admin_telegram_accounts_menu"))
         bot.answer_callback_query(call.id, "Country Price Menu")
         try:
@@ -2063,13 +2185,15 @@ def handle_inline_clicks(call):
             return
         country_name = call.data.replace("admin_edit_price_", "")
         user_states[user_id] = f"waiting_for_edit_price_{country_name}"
-        current_price = product_inventory["Countries"]["items"].get(country_name, {}).get("price", 1.00)
-        bot.answer_callback_query(call.id, f"Edit Price {country_name}")
+        c_obj = product_inventory["Countries"]["items"].get(country_name, {})
+        c_disp = get_item_display_name(c_obj, country_name, lang_code)
+        current_price = c_obj.get("price", 1.00)
+        bot.answer_callback_query(call.id, f"Edit Price {c_disp}")
         try:
             ed_pr_p = (
-                f"💵 Edit Price for Telegram Country: {country_name}\n\nCurrent Price: ${current_price:.2f}\n\nPlease send new price (e.g., 1.50 or 2):"
+                f"💵 Edit Price for Telegram Country: {c_disp}\n\nCurrent Price: ${current_price:.2f}\n\nPlease send new price (e.g., 1.50 or 2):"
                 if lang_code == "en" else
-                f"💵 修改电报国家 {country_name} 的价格\n\n当前价格: ${current_price:.2f}\n\n请发送新价格（例如：1.50 或 2）："
+                f"💵 修改电报国家 {c_disp} 的价格\n\n当前价格: ${current_price:.2f}\n\n请发送新价格（例如：1.50 或 2）："
             )
             bot.edit_message_text(ed_pr_p, call.message.chat.id, call.message.message_id)
         except Exception:
@@ -2081,10 +2205,16 @@ def handle_inline_clicks(call):
             return
         country_name = call.data.replace("admin_rename_country_", "")
         user_states[user_id] = f"waiting_for_rename_country_{country_name}"
-        bot.answer_callback_query(call.id, f"Rename {country_name}")
+        c_obj = product_inventory["Countries"]["items"].get(country_name, {})
+        c_disp = get_item_display_name(c_obj, country_name, lang_code)
+        bot.answer_callback_query(call.id, f"Rename {c_disp}")
         try:
-            rn_p = f"✏️ Enter new name for Telegram country {country_name}:" if lang_code == "en" else f"✏️ 输入电报国家 {country_name} 的新名称："
-            bot.edit_message_text(rn_p, call.message.chat.id, call.message.message_id)
+            rn_p = (
+                f"✏️ Enter new name for Telegram country {c_disp}:\n(You can use `English | 中文`, e.g. `Thailand | 泰国`)"
+                if lang_code == "en" else
+                f"✏️ 输入电报国家 {c_disp} 的新名称：\n（可使用 `English | 中文` 格式，例如：`Thailand | 泰国`）"
+            )
+            bot.edit_message_text(rn_p, call.message.chat.id, call.message.message_id, parse_mode="Markdown")
         except Exception:
             pass
         return
@@ -2095,24 +2225,26 @@ def handle_inline_clicks(call):
         country_name = call.data.replace("admin_delete_country_", "")
         proto_items = product_inventory.get("Countries", {}).get("items", {})
         if country_name in proto_items:
+            c_disp = get_item_display_name(proto_items[country_name], country_name, lang_code)
             del proto_items[country_name]
             save_inventory()
-            bot.answer_callback_query(call.id, f"Deleted {country_name}")
+            bot.answer_callback_query(call.id, f"Deleted {c_disp}")
             markup = types.InlineKeyboardMarkup(row_width=1)
-            for c in proto_items.keys():
+            for c_k, c_v in proto_items.items():
+                item_disp = get_item_display_name(c_v, c_k, lang_code)
                 if lang_code == "en":
                     markup.add(
-                        types.InlineKeyboardButton(f"✏️ Rename: {c}", callback_data=f"admin_rename_country_{c}"),
-                        types.InlineKeyboardButton(f"❌ Delete: {c}", callback_data=f"admin_delete_country_{c}")
+                        types.InlineKeyboardButton(f"✏️ Rename: {item_disp}", callback_data=f"admin_rename_country_{c_k}"),
+                        types.InlineKeyboardButton(f"❌ Delete: {item_disp}", callback_data=f"admin_delete_country_{c_k}")
                     )
                 else:
                     markup.add(
-                        types.InlineKeyboardButton(f"✏️ 重命名: {c}", callback_data=f"admin_rename_country_{c}"),
-                        types.InlineKeyboardButton(f"❌ 删除: {c}", callback_data=f"admin_delete_country_{c}")
+                        types.InlineKeyboardButton(f"✏️ 重命名: {item_disp}", callback_data=f"admin_rename_country_{c_k}"),
+                        types.InlineKeyboardButton(f"❌ 删除: {item_disp}", callback_data=f"admin_delete_country_{c_k}")
                     )
             markup.add(types.InlineKeyboardButton(t["back"], callback_data="admin_telegram_accounts_menu"))
             try:
-                del_suc = f"✅ Telegram Country {country_name} deleted successfully!\n\n🌐 Manage Countries:" if lang_code == "en" else f"✅ 电报国家 {country_name} 删除成功！\n\n🌐 管理国家："
+                del_suc = f"✅ Telegram Country {c_disp} deleted successfully!\n\n🌐 Manage Countries:" if lang_code == "en" else f"✅ 电报国家 {c_disp} 删除成功！\n\n🌐 管理国家："
                 bot.edit_message_text(del_suc, call.message.chat.id, call.message.message_id, reply_markup=markup)
             except Exception:
                 pass
@@ -2125,8 +2257,9 @@ def handle_inline_clicks(call):
             return
         markup = types.InlineKeyboardMarkup(row_width=1)
         countries = product_inventory.get("Countries", {}).get("items", {})
-        for c in countries.keys():
-            markup.add(types.InlineKeyboardButton(f"🗂️ Telegram Country ({c})" if lang_code == "en" else f"🗂️ 电报国家 ({c})", callback_data=f"select_zip_country_{c}"))
+        for c_k, c_v in countries.items():
+            c_disp = get_item_display_name(c_v, c_k, lang_code)
+            markup.add(types.InlineKeyboardButton(f"🗂️ Telegram Country ({c_disp})" if lang_code == "en" else f"🗂️ 电报国家 ({c_disp})", callback_data=f"select_zip_country_{c_k}"))
         markup.add(types.InlineKeyboardButton(t["back"], callback_data="admin_telegram_accounts_menu"))
         bot.answer_callback_query(call.id, "ZIP Menu")
         try:
@@ -2140,11 +2273,13 @@ def handle_inline_clicks(call):
         if not is_admin(user_id):
             return
         country_name = call.data.replace("select_zip_country_", "")
+        c_obj = product_inventory["Countries"]["items"].get(country_name, {})
+        c_disp = get_item_display_name(c_obj, country_name, lang_code)
         temp_admin_data[user_id] = country_name
         user_states[user_id] = "waiting_for_zip_file"
-        bot.answer_callback_query(call.id, country_name)
+        bot.answer_callback_query(call.id, c_disp)
         try:
-            zip_p = f"📁 Please send the .zip file stock for Telegram Country: {country_name}:" if lang_code == "en" else f"📁 请发送电报国家 {country_name} 的 .zip 文件库存："
+            zip_p = f"📁 Please send the .zip file stock for Telegram Country: {c_disp}:" if lang_code == "en" else f"📁 请发送电报国家 {c_disp} 的 .zip 文件库存："
             bot.edit_message_text(zip_p, call.message.chat.id, call.message.message_id)
         except Exception:
             pass
