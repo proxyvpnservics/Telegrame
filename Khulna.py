@@ -163,12 +163,42 @@ DEFAULT_DATABASE = {
 product_inventory = DEFAULT_DATABASE["product_inventory"]
 
 def get_item_display_name(item_val, item_key, lang_code="en"):
-    if not isinstance(item_val, dict):
-        return item_key
-    names = item_val.get("names") or {}
+    names = item_val.get("names") if isinstance(item_val, dict) else {}
+    if not isinstance(names, dict):
+        names = {}
+
+    candidates = [
+        str(item_key or "").strip().lower(),
+        str(names.get("en") or "").strip().lower(),
+        str(names.get("zh") or "").strip().lower(),
+    ]
+
+    matched_default = None
+    for cand in candidates:
+        if cand and cand in DEFAULT_COUNTRY_NAMES:
+            matched_default = DEFAULT_COUNTRY_NAMES[cand]
+            break
+
     if lang_code == "zh":
-        return names.get("zh") or names.get("en") or item_key
-    return names.get("en") or names.get("zh") or item_key
+        zh_val = str(names.get("zh") or "").strip()
+        en_val = str(names.get("en") or "").strip()
+        key_val = str(item_key or "").strip()
+
+        if zh_val and zh_val.lower() != key_val.lower() and zh_val.lower() != en_val.lower():
+            return zh_val
+        if matched_default and matched_default.get("zh"):
+            return matched_default["zh"]
+        if zh_val:
+            return zh_val
+        return en_val or key_val
+    else:
+        en_val = str(names.get("en") or "").strip()
+        key_val = str(item_key or "").strip()
+        if en_val and en_val.lower() != key_val.lower():
+            return en_val
+        if matched_default and matched_default.get("en"):
+            return matched_default["en"]
+        return en_val or key_val
 
 # ----------------- FIREBASE HELPER FUNCTIONS -----------------
 def fb_get(path):
@@ -249,7 +279,7 @@ def load_data_from_firebase():
                             if not names_obj.get("en") or names_obj.get("en").strip().lower() == item_key.strip().lower():
                                 names_obj["en"] = default_en
                                 inventory_updated = True
-                            if not names_obj.get("zh") or names_obj.get("zh").strip().lower() == item_key.strip().lower():
+                            if not names_obj.get("zh") or names_obj.get("zh").strip().lower() == item_key.strip().lower() or names_obj.get("zh").strip().lower() == default_en.lower():
                                 names_obj["zh"] = default_zh
                                 inventory_updated = True
                         else:
