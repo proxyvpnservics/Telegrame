@@ -109,6 +109,54 @@ DEFAULT_COUNTRY_NAMES = {
     "china": {"en": "China", "zh": "中国"},
 }
 
+PHONE_CODE_TO_ZH = {
+    "+880": "孟加拉国",
+    "+1": "美国",
+    "+44": "英国",
+    "+91": "印度",
+    "+84": "越南",
+    "+66": "泰国",
+    "+62": "印度尼西亚",
+    "+60": "马来西亚",
+    "+63": "菲律宾",
+    "+7": "俄罗斯",
+    "+49": "德国",
+    "+33": "法国",
+    "+55": "巴西",
+    "+34": "西班牙",
+    "+251": "埃塞俄比亚",
+    "+972": "以色列",
+    "+95": "缅甸",
+    "+966": "沙特阿拉伯",
+    "+998": "乌兹别克斯坦",
+    "+92": "巴基斯坦",
+    "+977": "尼泊尔",
+    "+90": "土耳其",
+    "+20": "埃及",
+    "+234": "尼日利亚",
+    "+27": "南非",
+    "+81": "日本",
+    "+82": "韩国",
+    "+61": "澳大利亚",
+    "+39": "意大利",
+    "+31": "荷兰",
+    "+48": "波兰",
+    "+380": "乌克兰",
+    "+54": "阿根廷",
+    "+57": "哥伦比亚",
+    "+52": "墨西哥",
+    "+971": "阿联酋",
+    "+974": "卡塔尔",
+    "+965": "科威特",
+    "+855": "柬埔寨",
+    "+856": "老挝",
+    "+65": "新加坡",
+    "+852": "中国香港",
+    "+886": "中国台湾",
+    "+853": "中国澳门",
+    "+86": "中国",
+}
+
 DEFAULT_ZH_ITEM_NAMES = {
     "gv_us_random": "美国谷歌语音账号（随机）",
     "gmail_old": "老号邮箱",
@@ -205,13 +253,19 @@ def get_item_display_name(item_val, item_key, lang_code="en"):
         if matched_default and matched_default.get("zh"):
             return matched_default["zh"]
 
+        raw_code = str(item_val.get("code") or "").strip() if isinstance(item_val, dict) else ""
+        if raw_code:
+            norm_code = raw_code if raw_code.startswith("+") else f"+{raw_code}"
+            if norm_code in PHONE_CODE_TO_ZH:
+                return PHONE_CODE_TO_ZH[norm_code]
+
         for cand in candidates:
             if cand in DEFAULT_ZH_ITEM_NAMES:
                 return DEFAULT_ZH_ITEM_NAMES[cand]
 
         if zh_val and zh_val.lower() != key_val.lower() and zh_val.lower() != en_val.lower():
             return zh_val
-        return "未命名项目"
+        return "国家账号" if raw_code else "未命名项目"
     else:
         en_val = str(names.get("en") or "").strip()
         key_val = str(item_key or "").strip()
@@ -339,7 +393,12 @@ def load_data_from_firebase():
                                 names_obj["en"] = item_key
                                 inventory_updated = True
                             if not names_obj.get("zh"):
-                                names_obj["zh"] = names_obj.get("en", item_key)
+                                raw_code = str(item_val.get("code") or "").strip()
+                                norm_code = raw_code if raw_code.startswith("+") else f"+{raw_code}"
+                                if raw_code and norm_code in PHONE_CODE_TO_ZH:
+                                    names_obj["zh"] = PHONE_CODE_TO_ZH[norm_code]
+                                else:
+                                    names_obj["zh"] = names_obj.get("en", item_key)
                                 inventory_updated = True
 
                         if "zip_files" not in item_val or item_val["zip_files"] is None:
@@ -1205,6 +1264,9 @@ def handle_all_messages(message):
             c_key = c_info["key"]
             en_name = c_info["en"]
             zh_name = c_info["zh"]
+            norm_code = c_code if c_code.startswith("+") else f"+{c_code}"
+            if not _contains_chinese(zh_name) and norm_code in PHONE_CODE_TO_ZH:
+                zh_name = PHONE_CODE_TO_ZH[norm_code]
             product_inventory.setdefault("Countries", {"type": "countries", "items": {}})["items"][c_key] = {
                 "code": c_code,
                 "price": 1.00,
