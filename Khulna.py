@@ -28,6 +28,15 @@ bot = telebot.TeleBot(TOKEN, threaded=False)
 support_admin_username = "@LSY0088"
 ADMIN_IDS = [6954924404, 8138758919]
 
+# Default Deposit Settings (Persisted in Firebase under /deposit_settings)
+DEFAULT_DEPOSIT_SETTINGS = {
+    "trc20_address": "TPgp911fhwLoK2cKHMvV5oRzFX5hc9NCY8",
+    "bep20_address": "0x6ea90338aa1f55b4cbd6326c781549df59e416d7",
+    "trc20_min": 2.50,
+    "bep20_min": 2.50,
+}
+deposit_settings = dict(DEFAULT_DEPOSIT_SETTINGS)
+
 # In-memory Database & State Management
 user_amounts = {}
 user_states = {}
@@ -328,7 +337,20 @@ def fb_put(path, data):
 
 def load_data_from_firebase():
     global user_balances, user_purchases, user_deposits, user_languages, all_users
-    global product_inventory, support_admin_username, pending_deposits, used_txids
+    global product_inventory, support_admin_username, pending_deposits, used_txids, deposit_settings
+
+    ds = fb_get("deposit_settings")
+    if ds and isinstance(ds, dict):
+        deposit_settings["trc20_address"] = str(ds.get("trc20_address") or DEFAULT_DEPOSIT_SETTINGS["trc20_address"]).strip()
+        deposit_settings["bep20_address"] = str(ds.get("bep20_address") or DEFAULT_DEPOSIT_SETTINGS["bep20_address"]).strip()
+        try:
+            deposit_settings["trc20_min"] = float(ds.get("trc20_min", DEFAULT_DEPOSIT_SETTINGS["trc20_min"]))
+        except Exception:
+            deposit_settings["trc20_min"] = DEFAULT_DEPOSIT_SETTINGS["trc20_min"]
+        try:
+            deposit_settings["bep20_min"] = float(ds.get("bep20_min", DEFAULT_DEPOSIT_SETTINGS["bep20_min"]))
+        except Exception:
+            deposit_settings["bep20_min"] = DEFAULT_DEPOSIT_SETTINGS["bep20_min"]
 
     b = fb_get("user_balances")
     if b and isinstance(b, dict):
@@ -442,11 +464,17 @@ def save_inventory():
 def save_support():
     fb_put("support_admin_username", support_admin_username)
 
+def save_deposit_settings():
+    return fb_put("deposit_settings", deposit_settings)
+
 def save_pending_deposits():
     fb_put("pending_deposits", pending_deposits)
 
 def save_used_txids():
     fb_put("used_txids", list(used_txids))
+
+def get_global_min_deposit():
+    return min(float(deposit_settings.get("trc20_min", 2.50)), float(deposit_settings.get("bep20_min", 2.50)))
 
 # Load data & configure webhook immediately at startup
 print("Initializing & Loading data from Firebase...")
@@ -515,8 +543,8 @@ LANG = {
         "insufficient_stock": "❌ Insufficient stock! Available stock:",
         "insufficient_balance": "❌ Insufficient balance!\nRequired:",
         "balance_text": "Remaining Balance:",
-        "deposit_select_amt": "Enter custom deposit amount (USDT, Min $2.5):",
-        "min_network": "❌ Minimum deposit for this network is $2.50!",
+        "deposit_select_amt": "Enter custom deposit amount (USDT, Min ${min_amt:.2f}):",
+        "min_network": "❌ Minimum deposit for this network is ${min_amt:.2f}!",
         "order_created": "[ ORDER CREATED ]",
         "send_exact": "Send exactly",
         "credit_by_admin": "Your balance will be credited by admin once verified.",
@@ -564,8 +592,8 @@ LANG = {
         "insufficient_stock": "❌ 库存不足！可用库存：",
         "insufficient_balance": "❌ 余额不足！\n需要：",
         "balance_text": "剩余余额：",
-        "deposit_select_amt": "请输入自定义充值金额（泰达币，最低 $2.5）：",
-        "min_network": "❌ 该网络最低充值金额为 $2.50！",
+        "deposit_select_amt": "请输入自定义充值金额（泰达币，最低 ${min_amt:.2f}）：",
+        "min_network": "❌ 该网络最低充值金额为 ${min_amt:.2f}！",
         "order_created": "[ 订单已创建 ]",
         "send_exact": "请准确发送",
         "credit_by_admin": "管理员验证后将自动为您的账户充值余额。",
@@ -666,14 +694,18 @@ def get_select_amount_keyboard(user_id):
     lang_code = get_lang(user_id)
     t = LANG[lang_code]
     unit = "泰达币" if lang_code == "zh" else "USDT"
+    min_amt = get_global_min_deposit()
+    presets = [2.5, 5, 10, 20, 50, 100]
     markup = types.InlineKeyboardMarkup(row_width=3)
+    buttons = []
+    for p in presets:
+        if float(p) >= min_amt:
+            label_num = f"{p:g}"
+            buttons.append(types.InlineKeyboardButton(f"{label_num} {unit}", callback_data=f"amt_{p:g}"))
+    if not buttons:
+        buttons.append(types.InlineKeyboardButton(f"{min_amt:g} {unit}", callback_data=f"amt_{min_amt:g}"))
+    markup.add(*buttons)
     markup.add(
-        types.InlineKeyboardButton(f"2.5 {unit}", callback_data="amt_2.5"),
-        types.InlineKeyboardButton(f"5 {unit}", callback_data="amt_5"),
-        types.InlineKeyboardButton(f"10 {unit}", callback_data="amt_10"),
-        types.InlineKeyboardButton(f"20 {unit}", callback_data="amt_20"),
-        types.InlineKeyboardButton(f"50 {unit}", callback_data="amt_50"),
-        types.InlineKeyboardButton(f"100 {unit}", callback_data="amt_100"),
         types.InlineKeyboardButton(t["other_amt"], callback_data="amt_other"),
         types.InlineKeyboardButton(t["cancel"], callback_data="dep_cancel")
     )
@@ -682,10 +714,18 @@ def get_select_amount_keyboard(user_id):
 def get_payment_methods_keyboard(user_id):
     lang_code = get_lang(user_id)
     t = LANG[lang_code]
+    trc_min = float(deposit_settings.get("trc20_min", 2.50))
+    bep_min = float(deposit_settings.get("bep20_min", 2.50))
     markup = types.InlineKeyboardMarkup(row_width=1)
     markup.add(
-        types.InlineKeyboardButton("💵 泰达币 · TRC20（最低 $2.5）" if lang_code == "zh" else "💵 USDT (TRC20) (Min $2.5)", callback_data="order_usdt_trc20"),
-        types.InlineKeyboardButton("💵 泰达币 · BEP20（最低 $2.5）" if lang_code == "zh" else "💵 USDT (BEP20) (Min $2.5)", callback_data="order_usdt_bep20"),
+        types.InlineKeyboardButton(
+            f"💵 泰达币 · TRC20（最低 ${trc_min:g}）" if lang_code == "zh" else f"💵 USDT (TRC20) (Min ${trc_min:g})",
+            callback_data="order_usdt_trc20"
+        ),
+        types.InlineKeyboardButton(
+            f"💵 泰达币 · BEP20（最低 ${bep_min:g}）" if lang_code == "zh" else f"💵 USDT (BEP20) (Min ${bep_min:g})",
+            callback_data="order_usdt_bep20"
+        ),
         types.InlineKeyboardButton(t["cancel"], callback_data="dep_cancel")
     )
     return markup
@@ -783,10 +823,38 @@ def get_admin_panel_keyboard(user_id):
         types.InlineKeyboardButton("📱 Telegram Account Management", callback_data="admin_telegram_accounts_menu"),
         types.InlineKeyboardButton("🔒 VPN Management", callback_data="admin_vpn_menu"),
         types.InlineKeyboardButton("📧 Gmail / Google Voice Management", callback_data="admin_gmail_gv_menu"),
+        types.InlineKeyboardButton("💳 Deposit / Wallet Settings", callback_data="admin_deposit_settings_menu"),
         types.InlineKeyboardButton("📢 Broadcast Message", callback_data="admin_broadcast_start"),
         types.InlineKeyboardButton("👥 Management (Users & Balance)", callback_data="admin_management"),
         types.InlineKeyboardButton("📞 Change Support Username", callback_data="admin_change_support"),
         types.InlineKeyboardButton("< Main Menu", callback_data="go_main_menu")
+    )
+    return markup
+
+def get_deposit_settings_text():
+    trc_addr = deposit_settings.get("trc20_address", DEFAULT_DEPOSIT_SETTINGS["trc20_address"])
+    bep_addr = deposit_settings.get("bep20_address", DEFAULT_DEPOSIT_SETTINGS["bep20_address"])
+    trc_min = float(deposit_settings.get("trc20_min", 2.50))
+    bep_min = float(deposit_settings.get("bep20_min", 2.50))
+    return (
+        "💳 Deposit / Wallet Settings\n"
+        "──────────────────────\n"
+        f"🔹 TRC20 Address:\n`{trc_addr}`\n"
+        f"🔹 TRC20 Min Deposit: `${trc_min:.2f}`\n\n"
+        f"🔸 BEP20 Address:\n`{bep_addr}`\n"
+        f"🔸 BEP20 Min Deposit: `${bep_min:.2f}`\n"
+        "──────────────────────\n"
+        "Select an option below to update:"
+    )
+
+def get_deposit_settings_keyboard():
+    markup = types.InlineKeyboardMarkup(row_width=1)
+    markup.add(
+        types.InlineKeyboardButton("✏️ Change TRC20 Address", callback_data="admin_set_trc20_addr"),
+        types.InlineKeyboardButton("✏️ Change BEP20 Address", callback_data="admin_set_bep20_addr"),
+        types.InlineKeyboardButton("💵 Change TRC20 Min Deposit", callback_data="admin_set_trc20_min"),
+        types.InlineKeyboardButton("💵 Change BEP20 Min Deposit", callback_data="admin_set_bep20_min"),
+        types.InlineKeyboardButton("🔙 Back to Admin Panel", callback_data="admin_back")
     )
     return markup
 
@@ -1008,6 +1076,56 @@ def handle_all_messages(message):
 
     # 2. Admin-only Input States (Always in English)
     state = user_states.get(user_id, "")
+
+    if state == "waiting_for_trc20_addr" and is_admin(user_id):
+        new_addr = text.strip()
+        if len(new_addr) < 10:
+            bot.send_message(message.chat.id, "❌ Invalid TRC20 address! Please send a valid wallet address:")
+            return
+        deposit_settings["trc20_address"] = new_addr
+        save_deposit_settings()
+        user_states.pop(user_id, None)
+        bot.send_message(message.chat.id, f"✅ TRC20 Address updated!\n`{new_addr}`", parse_mode="Markdown", reply_markup=get_deposit_settings_keyboard())
+        return
+
+    if state == "waiting_for_bep20_addr" and is_admin(user_id):
+        new_addr = text.strip()
+        if len(new_addr) < 10:
+            bot.send_message(message.chat.id, "❌ Invalid BEP20 address! Please send a valid wallet address:")
+            return
+        deposit_settings["bep20_address"] = new_addr
+        save_deposit_settings()
+        user_states.pop(user_id, None)
+        bot.send_message(message.chat.id, f"✅ BEP20 Address updated!\n`{new_addr}`", parse_mode="Markdown", reply_markup=get_deposit_settings_keyboard())
+        return
+
+    if state == "waiting_for_trc20_min" and is_admin(user_id):
+        try:
+            new_min = float(text.strip())
+            if new_min <= 0:
+                bot.send_message(message.chat.id, "❌ Minimum deposit must be greater than 0 (e.g., 2.50):")
+                return
+            deposit_settings["trc20_min"] = round(new_min, 2)
+            save_deposit_settings()
+            user_states.pop(user_id, None)
+            bot.send_message(message.chat.id, f"✅ TRC20 Minimum Deposit updated to ${new_min:.2f}!", reply_markup=get_deposit_settings_keyboard())
+        except ValueError:
+            bot.send_message(message.chat.id, "❌ Invalid number! Please enter a valid amount (e.g., 2.50 or 5):")
+        return
+
+    if state == "waiting_for_bep20_min" and is_admin(user_id):
+        try:
+            new_min = float(text.strip())
+            if new_min <= 0:
+                bot.send_message(message.chat.id, "❌ Minimum deposit must be greater than 0 (e.g., 2.50):")
+                return
+            deposit_settings["bep20_min"] = round(new_min, 2)
+            save_deposit_settings()
+            user_states.pop(user_id, None)
+            bot.send_message(message.chat.id, f"✅ BEP20 Minimum Deposit updated to ${new_min:.2f}!", reply_markup=get_deposit_settings_keyboard())
+        except ValueError:
+            bot.send_message(message.chat.id, "❌ Invalid number! Please enter a valid amount (e.g., 2.50 or 5):")
+        return
 
     if state == "waiting_for_new_support_username" and is_admin(user_id):
         new_support = text.strip()
@@ -1404,7 +1522,7 @@ def handle_all_messages(message):
         save_used_txids()
         user_states.pop(user_id, None)
 
-        dep_amt = user_amounts.get(user_id, 2.50)
+        dep_amt = user_amounts.get(user_id, get_global_min_deposit())
         dep_id = f"dep_{user_id}_{int(time.time())}"
         pending_deposits[dep_id] = {
             "user_id": user_id,
@@ -1460,7 +1578,7 @@ def handle_all_messages(message):
     if state == "waiting_for_custom_amount":
         try:
             custom_amount = float(text.strip())
-            min_limit = 2.50
+            min_limit = get_global_min_deposit()
             if custom_amount < min_limit:
                 bot.send_message(message.chat.id, f"❌ Minimum deposit amount is ${min_limit:.2f}. Please enter again:" if lang_code == "en" else f"❌ 最低充值金额为 ${min_limit:.2f}，请重新输入：")
                 return
@@ -1631,6 +1749,65 @@ def handle_inline_clicks(call):
 
     lang_code = get_lang(user_id)
     t = LANG[lang_code]
+
+    if call.data == "admin_deposit_settings_menu":
+        if not is_admin(user_id):
+            return
+        user_states.pop(user_id, None)
+        bot.answer_callback_query(call.id, "Deposit Settings")
+        try:
+            bot.edit_message_text(get_deposit_settings_text(), call.message.chat.id, call.message.message_id, parse_mode="Markdown", reply_markup=get_deposit_settings_keyboard())
+        except Exception:
+            pass
+        return
+
+    if call.data == "admin_set_trc20_addr":
+        if not is_admin(user_id):
+            return
+        user_states[user_id] = "waiting_for_trc20_addr"
+        curr = deposit_settings.get("trc20_address", DEFAULT_DEPOSIT_SETTINGS["trc20_address"])
+        bot.answer_callback_query(call.id, "Edit TRC20 Address")
+        try:
+            bot.edit_message_text(f"🔹 Current TRC20 Address:\n`{curr}`\n\nPlease send the new TRC20 wallet address:", call.message.chat.id, call.message.message_id, parse_mode="Markdown")
+        except Exception:
+            pass
+        return
+
+    if call.data == "admin_set_bep20_addr":
+        if not is_admin(user_id):
+            return
+        user_states[user_id] = "waiting_for_bep20_addr"
+        curr = deposit_settings.get("bep20_address", DEFAULT_DEPOSIT_SETTINGS["bep20_address"])
+        bot.answer_callback_query(call.id, "Edit BEP20 Address")
+        try:
+            bot.edit_message_text(f"🔸 Current BEP20 Address:\n`{curr}`\n\nPlease send the new BEP20 wallet address:", call.message.chat.id, call.message.message_id, parse_mode="Markdown")
+        except Exception:
+            pass
+        return
+
+    if call.data == "admin_set_trc20_min":
+        if not is_admin(user_id):
+            return
+        user_states[user_id] = "waiting_for_trc20_min"
+        curr_min = float(deposit_settings.get("trc20_min", 2.50))
+        bot.answer_callback_query(call.id, "Edit TRC20 Min Deposit")
+        try:
+            bot.edit_message_text(f"💵 Current TRC20 Min Deposit: `${curr_min:.2f}`\n\nPlease send new minimum deposit amount in USD (e.g., 2.50 or 5):", call.message.chat.id, call.message.message_id, parse_mode="Markdown")
+        except Exception:
+            pass
+        return
+
+    if call.data == "admin_set_bep20_min":
+        if not is_admin(user_id):
+            return
+        user_states[user_id] = "waiting_for_bep20_min"
+        curr_min = float(deposit_settings.get("bep20_min", 2.50))
+        bot.answer_callback_query(call.id, "Edit BEP20 Min Deposit")
+        try:
+            bot.edit_message_text(f"💵 Current BEP20 Min Deposit: `${curr_min:.2f}`\n\nPlease send new minimum deposit amount in USD (e.g., 2.50 or 5):", call.message.chat.id, call.message.message_id, parse_mode="Markdown")
+        except Exception:
+            pass
+        return
 
     if call.data == "admin_change_support":
         if not is_admin(user_id):
@@ -2366,6 +2543,7 @@ def handle_inline_clicks(call):
     elif call.data == "admin_back":
         if not is_admin(user_id):
             return
+        user_states.pop(user_id, None)
         try:
             bot.edit_message_text("🛠️ Welcome to Admin Panel\n\nChoose an option below:", call.message.chat.id, call.message.message_id, reply_markup=get_admin_panel_keyboard(user_id))
         except Exception:
@@ -2387,8 +2565,9 @@ def handle_inline_clicks(call):
     elif call.data.startswith("amt_"):
         if call.data == "amt_other":
             user_states[user_id] = "waiting_for_custom_amount"
+            min_amt = get_global_min_deposit()
             bot.answer_callback_query(call.id, "输入自定义金额" if lang_code == "zh" else "Enter custom amount")
-            bot.send_message(call.message.chat.id, t["deposit_select_amt"])
+            bot.send_message(call.message.chat.id, t["deposit_select_amt"].format(min_amt=min_amt))
         else:
             try:
                 selected_val = float(call.data.split("_")[1])
@@ -2402,19 +2581,23 @@ def handle_inline_clicks(call):
         return
 
     elif call.data in ["order_usdt_trc20", "order_usdt_bep20"]:
-        current_amount = user_amounts.get(user_id, 2.50)
-        if current_amount < 2.5:
-            bot.answer_callback_query(call.id, t["min_network"], show_alert=True)
+        current_amount = user_amounts.get(user_id, get_global_min_deposit())
+        is_trc20 = (call.data == "order_usdt_trc20")
+        net_min = float(deposit_settings.get("trc20_min" if is_trc20 else "bep20_min", 2.50))
+
+        if current_amount < net_min:
+            bot.answer_callback_query(call.id, t["min_network"].format(min_amt=net_min), show_alert=True)
             return
+
         order_id = f"ORD-{random.randint(100000, 999999)}"
         current_time = datetime.now(timezone.utc).strftime("%Y年%m月%d日 %H:%M 世界协调时" if lang_code == "zh" else "%Y-%m-%d %H:%M UTC")
 
-        if call.data == "order_usdt_trc20":
+        if is_trc20:
             calculated_val = current_amount * (10.016 / 10.0)
             send_val = f"{calculated_val:.3f} 泰达币" if lang_code == "zh" else f"{calculated_val:.3f} USDT"
             credit_val = f"${current_amount:.2f}"
             currency_type = "泰达币 · TRC20" if lang_code == "zh" else "USDT · TRC20"
-            wallet_address = "TPgp911fhwLoK2cKHMvV5oRzFX5hc9NCY8"
+            wallet_address = deposit_settings.get("trc20_address", DEFAULT_DEPOSIT_SETTINGS["trc20_address"])
             network_name = "波场网络 (TRC20)" if lang_code == "zh" else "Tron (TRC20)"
             net_code = "tron"
         else:
@@ -2422,7 +2605,7 @@ def handle_inline_clicks(call):
             send_val = f"{calculated_val:.3f} 泰达币" if lang_code == "zh" else f"{calculated_val:.3f} USDT"
             credit_val = f"${current_amount:.2f}"
             currency_type = "泰达币 · BEP20" if lang_code == "zh" else "USDT · BEP20"
-            wallet_address = "0x6ea90338aa1f55b4cbd6326c781549df59e416d7"
+            wallet_address = deposit_settings.get("bep20_address", DEFAULT_DEPOSIT_SETTINGS["bep20_address"])
             network_name = "币安智能链 (BEP20)" if lang_code == "zh" else "BNB Smart Chain (BEP20)"
             net_code = "bsc"
 
